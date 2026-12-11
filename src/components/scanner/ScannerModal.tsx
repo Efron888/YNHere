@@ -7,6 +7,7 @@ import { onModelProgress, preloadPaddle, ModelProgress } from '../../services/oc
 import { normalizePhone } from '../../services/ocr/twValidators';
 import { findDuplicate } from '../../services/deduplication/duplicateMatcher';
 import { ContactCard } from '../../types/contact';
+import { isIOS, isStandaloneMode } from '../../db/storageGuard';
 import { db } from '../../db/database';
 
 interface ScannerModalProps {
@@ -260,6 +261,10 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
           </div>
           <input ref={cameraRef} type="file" accept="image/*" capture="environment" onChange={handleFiles} className="hidden" />
           <input ref={albumRef} data-testid="album" type="file" accept="image/*" multiple onChange={handleFiles} className="hidden" />
+
+          {isIOS() && !isStandaloneMode() && !hasCards && (
+            <p className="text-xs text-slate-500 text-center">還沒加入主畫面：名片可能會被 iPhone 清掉，建議先加入再掃</p>
+          )}
 
           {modelProgress && (
             <div role="status" className="rounded-2xl bg-slate-100 px-4 py-3 text-sm text-slate-700 space-y-2">

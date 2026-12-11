@@ -13,7 +13,7 @@ ${APP_URL}?openExternalBrowser=1
 
 const ADD_TO_HOME = {
   ios: '在 Safari 點「分享」→「加入主畫面」，之後從主畫面打開。沒加的話，一段時間沒用，名片可能會被系統清掉。',
-  android: '在 Chrome 點右上角選單 →「加到主畫面」，之後從主畫面打開。',
+  android: '在 Chrome 點右上角選單 →「加到主畫面」，打開比較方便；不加也可以用。',
   desktop: '手機上使用時，iPhone 用 Safari、Android 用 Chrome 打開，並加到主畫面。',
 };
 
@@ -41,7 +41,7 @@ export const HelpSheet: React.FC<HelpSheetProps> = ({ onClose, onOpenBackup }) =
 
   const tips: Array<{ title: string; body: React.ReactNode }> = [
     { title: '不要在 LINE 裡使用', body: 'LINE 會另外存一份資料，加入聯絡人也可能失敗。請改用 Safari 或 Chrome 打開。' },
-    { title: '先加入主畫面再開始掃', body: ADD_TO_HOME[detectPlatform()] },
+    { title: detectPlatform() === 'android' ? '可以加到主畫面' : '先加入主畫面再開始掃', body: ADD_TO_HOME[detectPlatform()] },
     { title: '第一次掃描請連 Wi-Fi', body: '會下載約 40 MB 的辨識模型，之後不用再下載。' },
     {
       title: '記得定期備份',
