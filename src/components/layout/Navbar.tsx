@@ -1,15 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { AlertCircle, ShieldAlert, Sparkles, DownloadCloud, Settings, Cpu, X, RefreshCw } from 'lucide-react';
-import { isIOS, isStandaloneMode, getUnbackedCount } from '../../db/storageGuard';
+import { AlertCircle, CircleHelp, Sparkles, DownloadCloud, Settings, Cpu, X, RefreshCw } from 'lucide-react';
+import { isIOS, isLineBrowser, externalBrowserUrl, isStandaloneMode, getUnbackedCount } from '../../db/storageGuard';
 import { getOcrSettings, ENGINE_LABELS, OcrSettings } from '../../services/ocr/ocrEngine';
 
 interface NavbarProps {
   onOpenExchange: () => void;
   onOpenSettings: () => void;
+  onOpenHelp: () => void;
   totalContacts?: number;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ onOpenExchange, onOpenSettings, totalContacts = 0 }) => {
+export const Navbar: React.FC<NavbarProps> = ({ onOpenExchange, onOpenSettings, onOpenHelp, totalContacts = 0 }) => {
   const [isDismissed, setIsDismissed] = useState(false);
   const [ocrSettings, setOcrSettings] = useState<OcrSettings>(() => getOcrSettings());
 
@@ -21,7 +22,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenExchange, onOpenSettings, 
   }, []);
 
   const [iosHintHidden, setIosHintHidden] = useState(() => localStorage.getItem('ynhere_ios_hint_hidden') === '1');
-  const showIosWarning = isIOS() && !isStandaloneMode() && !iosHintHidden;
+  const inLine = isLineBrowser();
+  const showIosHint = (isIOS() || /Android/.test(navigator.userAgent)) && !isStandaloneMode() && !iosHintHidden;
   const unbackedCount = getUnbackedCount(totalContacts);
   const showBackupPrompt = !isDismissed && unbackedCount >= 5 && totalContacts > 0;
   const isCloudAiActive = ocrSettings.engine !== 'local';
@@ -49,27 +51,30 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenExchange, onOpenSettings, 
 
   return (
     <header className="sticky top-0 z-30 bg-white/90 backdrop-blur-md border-b border-slate-200">
-      {/* iOS Safari 未加入主畫面提醒橫幅 */}
-      {showIosWarning && (
-        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-800 flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <ShieldAlert className="w-4 h-4 text-amber-600 flex-shrink-0" />
-            <span>
-              <strong>建議先加入主畫面再開始用</strong>：點瀏覽器「分享」→「加入主畫面」，名片才不會被系統清掉。
-            </span>
+      {/* 低調的一行提醒：LINE 內建瀏覽器優先，其次是 iPhone 尚未加入主畫面 */}
+      {inLine ? (
+        <a href={externalBrowserUrl()} className="block bg-slate-100 px-4 py-2 text-xs text-slate-700">
+          在 LINE 裡無法完整使用，<span className="font-semibold underline">改用瀏覽器打開</span>
+        </a>
+      ) : (
+        showIosHint && (
+          <div className="bg-slate-50 pl-4 pr-1 text-xs text-slate-600 flex items-center justify-between">
+            <button type="button" onClick={onOpenHelp} className="min-h-[36px] text-left">
+              開始前先看<span className="font-semibold underline">使用說明</span>
+            </button>
+            <button
+              type="button"
+              aria-label="不再顯示"
+              onClick={() => {
+                localStorage.setItem('ynhere_ios_hint_hidden', '1');
+                setIosHintHidden(true);
+              }}
+              className="w-10 h-9 flex items-center justify-center flex-shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
-          <button
-            type="button"
-            aria-label="不再顯示"
-            onClick={() => {
-              localStorage.setItem('ynhere_ios_hint_hidden', '1');
-              setIosHintHidden(true);
-            }}
-            className="w-10 h-10 -mr-2 flex items-center justify-center flex-shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+        )
       )}
 
       {/* 未備份名片提醒 */}
@@ -107,7 +112,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenExchange, onOpenSettings, 
             <div className="flex items-center space-x-1.5">
               <span className="font-extrabold text-slate-900 text-base sm:text-lg tracking-tight">YNHere</span>
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800">
-                v3.1
+                v3.2
               </span>
             </div>
             <p className="text-[10px] text-slate-500 hidden sm:block -mt-1">跨平台智慧名片管理・Local-First</p>
@@ -157,6 +162,16 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenExchange, onOpenSettings, 
             title="強制更新最新版本（清除手機舊版快取）"
           >
             <RefreshCw className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenHelp}
+            aria-label="使用說明"
+            title="使用說明"
+            className="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"
+          >
+            <CircleHelp className="w-4 h-4" />
           </button>
 
           <button

@@ -10,6 +10,7 @@ import { ContactDetailDrawer } from './components/contacts/ContactDetailDrawer';
 import { ScannerModal } from './components/scanner/ScannerModal';
 import { ExchangeModal } from './components/exchange/ExchangeModal';
 import { AddToPhoneSheet } from './components/exchange/AddToPhoneSheet';
+import { HelpSheet } from './components/layout/HelpSheet';
 import { SettingsModal } from './components/layout/SettingsModal';
 import { MyDigitalCardView } from './components/mycard/MyDigitalCardView';
 import { ContactMapView } from './components/map/ContactMapView';
@@ -54,6 +55,7 @@ export function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   // 正在「加入手機聯絡人」的名單
   const [phoneSheetContacts, setPhoneSheetContacts] = useState<ContactCard[] | null>(null);
+  const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [isBatchRepairing, setIsBatchRepairing] = useState(false);
 
   // 我的個人數位名片 (完全獨立於人脈庫)
@@ -398,6 +400,7 @@ export function App() {
       <Navbar
         onOpenExchange={() => setIsExchangeOpen(true)}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenHelp={() => setIsHelpOpen(true)}
         totalContacts={contacts.length}
       />
 
@@ -816,6 +819,16 @@ export function App() {
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
       />
+
+      {isHelpOpen && (
+        <HelpSheet
+          onClose={() => setIsHelpOpen(false)}
+          onOpenBackup={() => {
+            setIsHelpOpen(false);
+            setIsExchangeOpen(true);
+          }}
+        />
+      )}
 
       {phoneSheetContacts && (
         <AddToPhoneSheet

@@ -28,6 +28,17 @@ export function isIOS(): boolean {
   return /iPad|iPhone|iPod/.test(navigator.userAgent) && !(window as unknown as { MSStream?: unknown }).MSStream;
 }
 
+export function isLineBrowser(): boolean {
+  return typeof navigator !== 'undefined' && /\bLine\//i.test(navigator.userAgent);
+}
+
+/** LINE 支援的參數：點了會改用手機預設瀏覽器開啟（保留 # 後的分享名片資料） */
+export function externalBrowserUrl(): string {
+  const url = new URL(window.location.href);
+  url.searchParams.set('openExternalBrowser', '1');
+  return url.toString();
+}
+
 const BACKUP_COUNT_KEY = 'ynhere_unbacked_count';
 const LAST_BACKUP_TOTAL_KEY = 'ynhere_last_backup_total';
 
