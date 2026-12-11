@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { db } from './db/database';
 import { ContactCard } from './types/contact';
-import { requestPersistentStorage, incrementUnbackedCount } from './db/storageGuard';
+import { isIOS, isStandaloneMode, requestPersistentStorage, incrementUnbackedCount } from './db/storageGuard';
 import { decodeContactsFromUrlHash } from './services/exchange/urlShareCodec';
 import { Navbar } from './components/layout/Navbar';
 import { TabBar, TabType } from './components/layout/TabBar';
@@ -692,6 +692,14 @@ export function App() {
                     >
                       {contacts.length === 0 ? '掃描第一張名片' : '掃描名片'}
                     </button>
+                    {contacts.length === 0 && isIOS() && isStandaloneMode() && (
+                      <p className="text-xs text-slate-500">
+                        之前在 Safari 掃過的名片要用備份檔搬過來，
+                        <button type="button" onClick={() => setIsHelpOpen(true)} className="font-semibold underline min-h-[36px]">
+                          看做法
+                        </button>
+                      </p>
+                    )}
                   </div>
                 )}
               </div>

@@ -21,9 +21,13 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenExchange, onOpenSettings, 
     return () => window.removeEventListener('ocr-settings-updated', sync);
   }, []);
 
-  const [iosHintHidden, setIosHintHidden] = useState(() => localStorage.getItem('ynhere_home_hint_hidden') === '1');
+  // iPhone 主畫面版與 Safari 資料分開：在 Safari 已有名片時，改為提醒要搬移
+  const hasCardsToMove = isIOS() && totalContacts > 0;
+  const hintKey = hasCardsToMove ? 'ynhere_move_hint_hidden' : 'ynhere_home_hint_hidden';
+  const [hiddenHints, setHiddenHints] = useState<string[]>([]);
+  const hintHidden = hiddenHints.includes(hintKey) || localStorage.getItem(hintKey) === '1';
   const inLine = isLineBrowser();
-  const showIosHint = (isIOS() || /Android/.test(navigator.userAgent)) && !isStandaloneMode() && !iosHintHidden;
+  const showIosHint = (isIOS() || /Android/.test(navigator.userAgent)) && !isStandaloneMode() && !hintHidden;
   const unbackedCount = getUnbackedCount(totalContacts);
   const showBackupPrompt = !isDismissed && unbackedCount >= 5 && totalContacts > 0;
   const isCloudAiActive = ocrSettings.engine !== 'local';
@@ -60,7 +64,11 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenExchange, onOpenSettings, 
         showIosHint && (
           <div className="bg-slate-50 pl-4 pr-1 text-xs text-slate-600 flex items-center justify-between">
             <button type="button" onClick={onOpenHelp} className="min-h-[36px] py-1.5 text-left">
-              {isIOS() ? (
+              {hasCardsToMove ? (
+                <>
+                  已掃的名片不會自動跟到主畫面版，<span className="font-semibold underline whitespace-nowrap">看搬移方法</span>
+                </>
+              ) : isIOS() ? (
                 <>
                   請先加入主畫面再掃，名片才不會被清掉，<span className="font-semibold underline whitespace-nowrap">看做法</span>
                 </>
@@ -74,8 +82,8 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenExchange, onOpenSettings, 
               type="button"
               aria-label="不再顯示"
               onClick={() => {
-                localStorage.setItem('ynhere_home_hint_hidden', '1');
-                setIosHintHidden(true);
+                localStorage.setItem(hintKey, '1');
+                setHiddenHints((prev) => [...prev, hintKey]);
               }}
               className="w-10 h-9 flex items-center justify-center flex-shrink-0"
             >
@@ -120,7 +128,7 @@ export const Navbar: React.FC<NavbarProps> = ({ onOpenExchange, onOpenSettings, 
             <div className="flex items-center space-x-1.5">
               <span className="font-extrabold text-slate-900 text-base sm:text-lg tracking-tight">YNHere</span>
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-800">
-                v3.3
+                v3.4
               </span>
             </div>
             <p className="text-[10px] text-slate-500 hidden sm:block -mt-1">跨平台智慧名片管理・Local-First</p>

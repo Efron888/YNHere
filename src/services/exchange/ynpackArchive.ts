@@ -54,10 +54,8 @@ export async function importFromYnpack(zipBytes: Uint8Array): Promise<YnpackImpo
     manifest = JSON.parse(strFromU8(unzipped['manifest.json']));
   }
 
-  let contacts: ContactCard[] = [];
-  if (unzipped['contacts.json']) {
-    contacts = JSON.parse(strFromU8(unzipped['contacts.json']));
-  }
+  if (!unzipped['contacts.json']) throw new Error('不是 YNHere 備份檔');
+  const contacts: ContactCard[] = JSON.parse(strFromU8(unzipped['contacts.json']));
 
   const images = new Map<string, Uint8Array>();
   for (const [filePath, fileBytes] of Object.entries(unzipped)) {

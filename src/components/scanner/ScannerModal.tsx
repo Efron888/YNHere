@@ -297,8 +297,9 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
             </div>
           ))}
 
-          {cards.map((card) => {
-            const dup = findDuplicate(card, existingContacts);
+          {cards.map((card, index) => {
+            // 也要比對同一批前面的名片，否則會在使用者不知情下合併
+            const dup = findDuplicate(card, [...existingContacts, ...cards.slice(0, index)]);
             const unnamed = card.name === UNNAMED || !card.name.trim();
             const phone = card.phones.find((p) => p.type === 'mobile') ?? card.phones[0];
             return (
@@ -356,7 +357,7 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
                       }
                     />
                     <span>
-                      名片庫已有「{dup.name}」，合併成一張
+                      已有「{dup.name}」，合併成一張
                     </span>
                   </label>
                 )}

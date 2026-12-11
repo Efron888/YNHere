@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { ContactCard, PhoneItem } from '../../types/contact';
 import { importFromVCard } from '../../services/exchange/vcardCodec';
-import { downloadVcf } from '../../services/exchange/phoneContacts';
+import { detectPlatform, downloadVcf } from '../../services/exchange/phoneContacts';
 import { exportToYnpack, importFromYnpack } from '../../services/exchange/ynpackArchive';
 import { exportToCsv, parseCsvToContacts } from '../../services/exchange/tabularCodec';
 import { encodeContactsToUrlHash } from '../../services/exchange/urlShareCodec';
@@ -84,7 +84,6 @@ export const ExchangeModal: React.FC<ExchangeModalProps> = ({
   const handleExportVcf = () => {
     if (targets.length === 0) return;
     downloadVcf(targets);
-    resetUnbackedCount(allContacts.length);
   };
 
   // 2. 匯出 .ynpack 完整封裝包
@@ -111,11 +110,27 @@ export const ExchangeModal: React.FC<ExchangeModalProps> = ({
     }
 
     const zipBytes = await exportToYnpack(targets, imagesMap);
+    const fileName = `ynhere-backup-${targets.length}.ynpack`;
     const blob = new Blob([zipBytes as unknown as BlobPart], { type: 'application/zip' });
+
+    // iPhone 用分享選單的「儲存到檔案」，比直接下載容易找到檔案
+    if (detectPlatform() === 'ios') {
+      const file = new File([blob], fileName, { type: 'application/zip' });
+      if (navigator.canShare?.({ files: [file] })) {
+        try {
+          await navigator.share({ files: [file] });
+          resetUnbackedCount(allContacts.length);
+          return;
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') return;
+        }
+      }
+    }
+
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `ynhere-backup-${targets.length}.ynpack`;
+    a.download = fileName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -139,7 +154,6 @@ export const ExchangeModal: React.FC<ExchangeModalProps> = ({
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 60000);
-    resetUnbackedCount(allContacts.length);
   };
 
   // 4A. 原生手機通訊錄多選導入 (Android Chrome Contact Picker API + 自動檔案備援)
@@ -274,26 +288,31 @@ export const ExchangeModal: React.FC<ExchangeModalProps> = ({
     const fileList = Array.from(files);
     e.target.value = '';
 
-    const allImported: ContactCard[] = [];
-    for (const file of fileList) {
-      const arrayBuffer = await file.arrayBuffer();
-      const bytes = new Uint8Array(arrayBuffer);
-      const { contacts, images } = await importFromYnpack(bytes);
+    try {
+      const allImported: ContactCard[] = [];
+      for (const file of fileList) {
+        const arrayBuffer = await file.arrayBuffer();
+        const bytes = new Uint8Array(arrayBuffer);
+        const { contacts, images } = await importFromYnpack(bytes);
 
-      for (const [id, data] of images.entries()) {
-        await db.cardImages.put({
-          id,
-          mimeType: 'image/webp',
-          data,
-          createdAt: new Date().toISOString(),
-        });
+        for (const [id, data] of images.entries()) {
+          await db.cardImages.put({
+            id,
+            mimeType: 'image/webp',
+            data,
+            createdAt: new Date().toISOString(),
+          });
+        }
+        allImported.push(...contacts);
       }
-      allImported.push(...contacts);
-    }
 
-    await onImportSuccess(allImported);
-    alert(`✅ 成功自 .ynpack 備份檔還原 ${allImported.length} 張名片與圖片！`);
-    onClose();
+      await onImportSuccess(allImported);
+      alert(`✅ 成功自 .ynpack 備份檔還原 ${allImported.length} 張名片與圖片！`);
+      onClose();
+    } catch (err) {
+      console.error('還原備份失敗:', err);
+      alert('這個檔案無法還原，請確認選的是「完整備份」的 .ynpack 檔。');
+    }
   };
 
   const handleImportCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -532,9 +551,9 @@ export const ExchangeModal: React.FC<ExchangeModalProps> = ({
                   </div>
                   <div>
                     <div className="font-bold text-slate-900 text-sm">
-                      YNHere 完整封裝包 (.ynpack，共 {targets.length} 人)
+                      完整備份 (.ynpack，共 {targets.length} 人)
                     </div>
-                    <div className="text-[11px] text-slate-500">包含完整圖文、時間軸備註、絲帶與職涯歷史 (ZIP)</div>
+                    <div className="text-[11px] text-slate-500">包含名片照片與所有紀錄，換手機用這個</div>
                   </div>
                 </div>
                 <Download className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 flex-shrink-0" />
@@ -618,8 +637,8 @@ export const ExchangeModal: React.FC<ExchangeModalProps> = ({
                     <FileArchive className="w-5 h-5" />
                   </div>
                   <div>
-                    <div className="font-bold text-slate-900 text-sm">還原 .ynpack 備份包</div>
-                    <div className="text-xs text-slate-500">跨手機、換電腦完整還原名片照片與歷史紀錄</div>
+                    <div className="font-bold text-slate-900 text-sm">還原備份 (.ynpack)</div>
+                    <div className="text-xs text-slate-500">同一張名片會變回備份當時的內容</div>
                   </div>
                 </div>
                 <Upload className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 flex-shrink-0" />
@@ -627,7 +646,6 @@ export const ExchangeModal: React.FC<ExchangeModalProps> = ({
               <input
                 ref={ynpackInputRef}
                 type="file"
-                accept=".ynpack,.zip"
                 multiple
                 onChange={handleImportYnpack}
                 className="hidden"
