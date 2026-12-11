@@ -9,14 +9,16 @@ import { ContactCardItem } from './components/contacts/ContactCardItem';
 import { ContactDetailDrawer } from './components/contacts/ContactDetailDrawer';
 import { ScannerModal } from './components/scanner/ScannerModal';
 import { ExchangeModal } from './components/exchange/ExchangeModal';
+import { AddToPhoneSheet } from './components/exchange/AddToPhoneSheet';
 import { SettingsModal } from './components/layout/SettingsModal';
 import { MyDigitalCardView } from './components/mycard/MyDigitalCardView';
 import { ContactMapView } from './components/map/ContactMapView';
 import { recognizeBusinessCard } from './services/ocr/ocrEngine';
 import { getMyStandaloneProfile, saveMyStandaloneProfile } from './services/profile/profileService';
-import { calculateDuplicateScore, mergeContacts } from './services/deduplication/duplicateMatcher';
+import { calculateDuplicateScore, findDuplicate, mergeContacts } from './services/deduplication/duplicateMatcher';
 import {
   Search,
+  UserPlus,
   CheckSquare,
   Square,
   Trash2,
@@ -50,6 +52,8 @@ export function App() {
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isExchangeOpen, setIsExchangeOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  // 正在「加入手機聯絡人」的名單
+  const [phoneSheetContacts, setPhoneSheetContacts] = useState<ContactCard[] | null>(null);
   const [isBatchRepairing, setIsBatchRepairing] = useState(false);
 
   // 我的個人數位名片 (完全獨立於人脈庫)
@@ -224,32 +228,6 @@ export function App() {
     await loadContactsFromDb();
   };
 
-  // 合併聯絡人並自動清理庫中所有同名重複卡片，確保合併後絕對只有 1 張名片
-  const handleMergeAndDeduplicateContact = async (mergedCard: ContactCard) => {
-    const allInDb = await db.contacts.toArray();
-    let finalMerged = mergedCard;
-    const redundantIds: string[] = [];
-
-    for (const item of allInDb) {
-      if (item.id === mergedCard.id || item.isMyDigitalCard) continue;
-      const sameRealName =
-        mergedCard.name &&
-        mergedCard.name !== '未命名聯絡人' &&
-        item.name.trim() === mergedCard.name.trim();
-      const score = calculateDuplicateScore(finalMerged, item);
-      if (score >= 0.75 || sameRealName) {
-        finalMerged = mergeContacts(finalMerged, item);
-        redundantIds.push(item.id);
-      }
-    }
-
-    await db.contacts.put(finalMerged);
-    if (redundantIds.length > 0) {
-      await db.contacts.bulkDelete(redundantIds);
-    }
-    await loadContactsFromDb();
-  };
-
   // 自動偵測人脈庫中現存的重複名片群組 (例如同名的 2 張劉景文、2 張李小華)
   const duplicateGroups = useMemo(() => {
     const visited = new Set<string>();
@@ -307,35 +285,36 @@ export function App() {
     await loadContactsFromDb();
   };
 
-  // 掃描器批次收錄全部 (單一原子交易處理多張名片新增與同名合併，杜絕非同步迴圈競爭只存到 1 人的問題)
-  const handleBatchSaveFromScanner = async (cards: ContactCard[]) => {
-    if (!cards || cards.length === 0) return;
-    const allInDb = await db.contacts.toArray();
-    const workingList = allInDb.filter((c) => !c.isMyDigitalCard && c.id !== 'my-standalone-profile-card');
+  // 掃描結果存入名片庫：同一人自動合併，回傳實際存入的名片
+  const handleSaveScanned = async (cards: ContactCard[], keepSeparateIds: Set<string>): Promise<ContactCard[]> => {
+    const all = await db.contacts.toArray();
+    const changed = new Map<string, ContactCard>();
 
     for (const incoming of cards) {
-      if (incoming.isMyDigitalCard || incoming.id === 'my-standalone-profile-card') continue;
-      const matchIdx = workingList.findIndex((exist) => {
-        if (exist.id === incoming.id) return true;
-        const sameRealName =
-          incoming.name &&
-          incoming.name !== '未命名聯絡人' &&
-          exist.name.trim() === incoming.name.trim();
-        const score = calculateDuplicateScore(exist, incoming);
-        return score >= 0.75 || Boolean(sameRealName);
-      });
-
-      if (matchIdx !== -1) {
-        workingList[matchIdx] = mergeContacts(workingList[matchIdx], incoming);
-      } else {
-        workingList.push(incoming);
-        incrementUnbackedCount(workingList.length);
-      }
+      const pool = [...all.filter((c) => !c.isMyDigitalCard && !changed.has(c.id)), ...changed.values()];
+      const match = keepSeparateIds.has(incoming.id) ? undefined : findDuplicate(incoming, pool);
+      // 合併後資料有更新，需重新加入手機
+      const saved = match ? { ...mergeContacts(match, incoming), phoneSavedAt: undefined } : incoming;
+      changed.set(saved.id, saved);
     }
 
-    await db.contacts.bulkPut(workingList);
+    const result = [...changed.values()];
+    await db.contacts.bulkPut(result);
+    const total = await db.contacts.count();
+    result.forEach(() => incrementUnbackedCount(total));
+    await loadContactsFromDb();
+    return result;
+  };
+
+  // 標記已加入手機通訊錄
+  const handleMarkPhoneSaved = async (ids: string[]) => {
+    const phoneSavedAt = new Date().toISOString();
+    await db.contacts.where('id').anyOf(ids).modify({ phoneSavedAt });
     await loadContactsFromDb();
   };
+
+  const notInPhone = useMemo(() => contacts.filter((c) => !c.phoneSavedAt), [contacts]);
+  const selectedContacts = useMemo(() => contacts.filter((c) => selectedIds.has(c.id)), [contacts, selectedIds]);
 
   // 批次匯入成功 (單一原子交易 bulkPut 確保手機多選聯絡人 100% 全數寫入)
   const handleImportSuccess = async (imported: ContactCard[]) => {
@@ -422,7 +401,7 @@ export function App() {
         totalContacts={contacts.length}
       />
 
-      <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex gap-6">
+      <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 sm:py-6 flex gap-6">
         {/* 電腦端側邊導覽列 (sm 以上顯示) */}
         <aside className="hidden sm:flex flex-col w-56 space-y-6 flex-shrink-0">
           <div className="bg-white rounded-3xl p-3 border border-slate-200/80 shadow-sm space-y-1">
@@ -467,7 +446,7 @@ export function App() {
               className="w-full flex items-center space-x-3 px-4 py-2.5 rounded-2xl font-bold text-xs text-slate-600 hover:bg-slate-100 transition-colors"
             >
               <Settings className="w-4 h-4 text-slate-500" />
-              <span>AI 設定 / Gemini Key</span>
+              <span>辨識設定</span>
             </button>
           </div>
 
@@ -526,7 +505,7 @@ export function App() {
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="搜尋姓名、公司、職稱、統編、標籤或地址..."
+                      placeholder="搜尋姓名、公司、標籤…"
                       className="w-full pl-9 pr-4 py-2 text-xs rounded-2xl bg-slate-50 border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all"
                     />
                   </div>
@@ -558,7 +537,7 @@ export function App() {
                     }`}
                   >
                     {isMultiSelectMode ? <CheckSquare className="w-3.5 h-3.5" /> : <Square className="w-3.5 h-3.5" />}
-                    <span>{isMultiSelectMode ? `已選 ${selectedIds.size} 張 (完成)` : '勾選 / 合併名片'}</span>
+                    <span>{isMultiSelectMode ? `完成` : '多選'}</span>
                   </button>
                 </div>
 
@@ -618,6 +597,19 @@ export function App() {
                 </div>
               </div>
 
+              {/* 尚未加入手機通訊錄的名片 */}
+              {notInPhone.length > 0 && !isMultiSelectMode && (
+                <button
+                  type="button"
+                  onClick={() => setPhoneSheetContacts(notInPhone)}
+                  className="w-full min-h-[56px] px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-3 text-left"
+                >
+                  <UserPlus className="w-5 h-5 flex-shrink-0" />
+                  <span className="flex-1 text-sm font-bold">{notInPhone.length} 位還沒加入手機聯絡人</span>
+                  <span className="text-sm font-extrabold bg-white text-blue-700 px-3.5 py-1.5 rounded-full flex-shrink-0">全部加入</span>
+                </button>
+              )}
+
               {/* 偵測到名片庫內有同名重複名片時，顯示一鍵自動合併橫幅 */}
               {duplicateGroups.length > 0 && (
                 <div className="bg-amber-50 border border-amber-300 rounded-3xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm">
@@ -672,7 +664,7 @@ export function App() {
               )}
 
               {/* 名片列表 */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pb-24">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pb-28">
                 {filteredContacts.map((contact) => (
                   <ContactCardItem
                     key={contact.id}
@@ -681,30 +673,21 @@ export function App() {
                     isMultiSelectMode={isMultiSelectMode}
                     onToggleSelect={toggleSelect}
                     onClickDetail={(c) => setDetailContact(c)}
-                    onQuickShare={(c) => {
-                      setSelectedIds((prev) => {
-                        if (prev.size > 1 && prev.has(c.id)) return new Set(prev);
-                        if (isMultiSelectMode && prev.size >= 1) {
-                          const next = new Set(prev);
-                          next.add(c.id);
-                          return next;
-                        }
-                        return new Set([c.id]);
-                      });
-                      setIsExchangeOpen(true);
-                    }}
+                    onAddToPhone={(c) => setPhoneSheetContacts([c])}
                   />
                 ))}
 
                 {filteredContacts.length === 0 && (
                   <div className="col-span-full py-16 text-center space-y-3 bg-white rounded-3xl border border-dashed border-slate-200">
                     <Sparkles className="w-8 h-8 text-slate-300 mx-auto" />
-                    <p className="text-sm font-semibold text-slate-500">查無符合條件的名片</p>
+                    <p className="text-sm font-semibold text-slate-500">
+                      {contacts.length === 0 ? '還沒有名片' : '找不到符合的名片'}
+                    </p>
                     <button
                       onClick={() => setIsScannerOpen(true)}
                       className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-sm"
                     >
-                      立即掃描第一張名片
+                      {contacts.length === 0 ? '掃描第一張名片' : '掃描名片'}
                     </button>
                   </div>
                 )}
@@ -754,6 +737,14 @@ export function App() {
             </>
           )}
           <button
+            onClick={() => setPhoneSheetContacts(selectedContacts)}
+            disabled={selectedIds.size === 0}
+            className="flex items-center space-x-1 px-3 min-h-[36px] rounded-lg bg-blue-600 hover:bg-blue-500 font-bold disabled:opacity-50"
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>加入聯絡人</span>
+          </button>
+          <button
             onClick={() => setIsExchangeOpen(true)}
             disabled={selectedIds.size === 0}
             className="flex items-center space-x-1 hover:text-blue-300 font-semibold disabled:opacity-50"
@@ -790,22 +781,22 @@ export function App() {
       />
 
       {/* 彈窗模組 */}
-      <ContactDetailDrawer
+      {detailContact && <ContactDetailDrawer
+        key={detailContact.id}
         contact={detailContact}
-        isOpen={Boolean(detailContact)}
+        isOpen
         onClose={() => setDetailContact(null)}
         onSave={handleSaveContact}
         onDelete={handleDeleteContact}
         onOpenSettings={() => setIsSettingsOpen(true)}
-      />
+      />}
 
       <ScannerModal
         isOpen={isScannerOpen}
         onClose={() => setIsScannerOpen(false)}
         existingContacts={contacts}
-        onSaveNewContact={handleSaveContact}
-        onMergeContact={handleMergeAndDeduplicateContact}
-        onBatchSaveContacts={handleBatchSaveFromScanner}
+        onSave={handleSaveScanned}
+        onAddToPhone={setPhoneSheetContacts}
         onOpenSettings={() => setIsSettingsOpen(true)}
       />
 
@@ -813,7 +804,11 @@ export function App() {
         isOpen={isExchangeOpen}
         onClose={() => setIsExchangeOpen(false)}
         allContacts={contacts}
-        selectedContacts={contacts.filter((c) => selectedIds.has(c.id))}
+        selectedContacts={selectedContacts}
+        onAddToPhone={(list) => {
+          setIsExchangeOpen(false);
+          setPhoneSheetContacts(list);
+        }}
         onImportSuccess={handleImportSuccess}
       />
 
@@ -821,6 +816,18 @@ export function App() {
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
       />
+
+      {phoneSheetContacts && (
+        <AddToPhoneSheet
+          contacts={phoneSheetContacts}
+          onClose={() => {
+            setPhoneSheetContacts(null);
+            setSelectedIds(new Set());
+            setIsMultiSelectMode(false);
+          }}
+          onMarkSaved={handleMarkPhoneSaved}
+        />
+      )}
     </div>
   );
 }

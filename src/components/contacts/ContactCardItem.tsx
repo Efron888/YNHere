@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Phone, Mail, Share2, Building2, Briefcase, Check, ZoomIn } from 'lucide-react';
+import { Phone, Mail, UserPlus, UserCheck, Building2, Briefcase, Check, ZoomIn } from 'lucide-react';
 import { ContactCard } from '../../types/contact';
 import { CardImageLightbox } from '../common/CardImageLightbox';
 
@@ -9,7 +9,7 @@ interface ContactCardItemProps {
   isMultiSelectMode: boolean;
   onToggleSelect: (id: string) => void;
   onClickDetail: (contact: ContactCard) => void;
-  onQuickShare: (contact: ContactCard) => void;
+  onAddToPhone: (contact: ContactCard) => void;
 }
 
 const RIBBON_COLOR_MAP: Record<string, { bg: string; text: string; label: string }> = {
@@ -26,7 +26,7 @@ export const ContactCardItem: React.FC<ContactCardItemProps> = ({
   isMultiSelectMode,
   onToggleSelect,
   onClickDetail,
-  onQuickShare,
+  onAddToPhone,
 }) => {
   const primaryPhone = contact.phones.find((p) => p.type === 'mobile') || contact.phones[0];
   const primaryEmail = contact.emails[0];
@@ -36,8 +36,13 @@ export const ContactCardItem: React.FC<ContactCardItemProps> = ({
   // 手機長按進入選取模式支援
   const longPressTimer = useRef<NodeJS.Timeout | null>(null);
 
+  // 長按後手指放開仍會觸發 click，需略過以免剛選取又被取消
+  const longPressed = useRef(false);
+
   const handleTouchStart = () => {
+    longPressed.current = false;
     longPressTimer.current = setTimeout(() => {
+      longPressed.current = true;
       onToggleSelect(contact.id);
       if (navigator.vibrate) navigator.vibrate(50);
     }, 500);
@@ -56,6 +61,10 @@ export const ContactCardItem: React.FC<ContactCardItemProps> = ({
       onTouchEnd={handleTouchEnd}
       onTouchMove={handleTouchEnd}
       onClick={() => {
+        if (longPressed.current) {
+          longPressed.current = false;
+          return;
+        }
         if (isMultiSelectMode) {
           onToggleSelect(contact.id);
         } else {
@@ -70,38 +79,41 @@ export const ContactCardItem: React.FC<ContactCardItemProps> = ({
     >
       {/* 快捷操作按鈕：固定絕對定位於卡片右上角，確保每一張卡片按鈕絕對對齊、絕不亂跑 */}
       <div
-        className="absolute top-3.5 right-3.5 flex items-center space-x-0.5 z-10"
+        className="absolute bottom-2.5 right-2.5 flex items-center space-x-0.5 z-10"
         onClick={(e) => e.stopPropagation()}
       >
         {primaryPhone && (
           <a
             href={`tel:${primaryPhone.normalizedDialString || primaryPhone.number}`}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+            className="w-10 h-10 flex items-center justify-center rounded-xl text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
             title={`撥打電話: ${primaryPhone.number}`}
           >
-            <Phone className="w-4 h-4" />
+            <Phone className="w-4.5 h-4.5" />
           </a>
         )}
         {primaryEmail && (
           <a
             href={`mailto:${primaryEmail}`}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
+            className="w-10 h-10 flex items-center justify-center rounded-xl text-slate-500 hover:text-blue-600 hover:bg-blue-50 transition-colors"
             title={`發送郵件: ${primaryEmail}`}
           >
-            <Mail className="w-4 h-4" />
+            <Mail className="w-4.5 h-4.5" />
           </a>
         )}
         <button
-          onClick={() => onQuickShare(contact)}
-          className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors"
-          title="分享名片"
+          onClick={() => onAddToPhone(contact)}
+          className={`w-10 h-10 flex items-center justify-center rounded-xl transition-colors ${
+            contact.phoneSavedAt ? 'text-emerald-600 hover:bg-emerald-50' : 'text-blue-600 bg-blue-50 hover:bg-blue-100'
+          }`}
+          aria-label={contact.phoneSavedAt ? `${contact.name} 已加入手機` : `把 ${contact.name} 加入手機聯絡人`}
+          title={contact.phoneSavedAt ? '已加入手機聯絡人' : '加入手機聯絡人'}
         >
-          <Share2 className="w-4 h-4" />
+          {contact.phoneSavedAt ? <UserCheck className="w-4.5 h-4.5" /> : <UserPlus className="w-4.5 h-4.5" />}
         </button>
       </div>
 
       {/* 卡片主體區域：右側預留 pr-24 安全留白防止文字遮擋右上角圖示 */}
-      <div className="flex items-start space-x-3 pr-24">
+      <div className="flex items-start space-x-3">
         {/* 多選勾選鈕：獨立 44px 觸控熱區、手機常態高對比可見、杜絕誤觸進入詳情 */}
         <button
           type="button"
@@ -113,7 +125,7 @@ export const ContactCardItem: React.FC<ContactCardItemProps> = ({
             e.stopPropagation();
             onToggleSelect(contact.id);
           }}
-          className="p-2.5 -m-2 z-10 flex-shrink-0 flex items-center justify-center cursor-pointer select-none rounded-xl min-w-[42px] min-h-[42px]"
+          className={`p-2.5 -m-2 z-10 flex-shrink-0 items-center ${isMultiSelectMode ? "flex" : "hidden"} sm:flex items-center justify-center cursor-pointer select-none rounded-xl min-w-[42px] min-h-[42px]`}
           title="勾選此名片"
         >
           <div
@@ -169,14 +181,13 @@ export const ContactCardItem: React.FC<ContactCardItemProps> = ({
           </div>
 
           {/* 公司與職稱 */}
-          <div className="flex items-center space-x-1.5 text-xs text-slate-600 mt-1 truncate">
+          <div className="flex flex-col gap-0.5 text-xs text-slate-600 mt-1">
             {contact.company && (
               <span className="flex items-center space-x-1 truncate font-medium">
                 <Building2 className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
                 <span className="truncate">{contact.company}</span>
               </span>
             )}
-            {contact.company && contact.jobTitle && <span className="text-slate-300">•</span>}
             {contact.jobTitle && (
               <span className="flex items-center space-x-1 truncate text-slate-500">
                 <Briefcase className="w-3 h-3 text-slate-400 flex-shrink-0" />
@@ -188,7 +199,7 @@ export const ContactCardItem: React.FC<ContactCardItemProps> = ({
       </div>
 
       {/* 標籤膠囊與名片建立時間 */}
-      <div className="mt-2.5 flex items-center justify-between text-[10px] pl-8 flex-wrap gap-1">
+      <div className="mt-2 min-h-[32px] flex items-center text-[11px] flex-wrap gap-1.5 pr-32">
         <div className="flex flex-wrap gap-1">
           {contact.tags.map((tag) => (
             <span
@@ -202,7 +213,7 @@ export const ContactCardItem: React.FC<ContactCardItemProps> = ({
 
         {contact.createdAt && (
           <span
-            className="text-[10px] text-slate-400 font-mono"
+            className="text-[11px] text-slate-500"
             title={`建立時間: ${new Date(contact.createdAt).toLocaleString('zh-TW', { hour12: false })}`}
           >
             {new Date(contact.createdAt).toLocaleDateString('zh-TW')} 建立

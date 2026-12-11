@@ -5,6 +5,9 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
   base: './',
+  // 只用 CPU 版 wasm（15 MB），避免打包 WebGPU 版（29 MB）
+  resolve: { alias: [{ find: /^onnxruntime-web$/, replacement: 'onnxruntime-web/wasm' }] },
+  worker: { format: 'es' },
   plugins: [
     react(),
     tailwindcss(),
@@ -16,7 +19,7 @@ export default defineConfig({
         clientsClaim: true,
         cleanupOutdatedCaches: true
       },
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'mask-icon.svg'],
+      includeAssets: ['apple-touch-icon.png'],
       manifest: {
         name: 'YNHere 名片巢 跨平台智慧名片管理',
         short_name: 'YNHere',

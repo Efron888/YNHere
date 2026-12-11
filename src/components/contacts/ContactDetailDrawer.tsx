@@ -24,15 +24,13 @@ import { detectAndCropCards } from '../../services/cv/cardDetector';
 import {
   recognizeBusinessCard,
   getOcrSettings,
-  saveOcrSettings,
-  OcrSettings,
+  isMissingApiKey,
 } from '../../services/ocr/ocrEngine';
 import { normalizeTaiwanTaxId } from '../../services/ocr/twValidators';
 import { db } from '../../db/database';
-import { Settings } from 'lucide-react';
 
 interface ContactDetailDrawerProps {
-  contact: ContactCard | null;
+  contact: ContactCard;
   isOpen: boolean;
   onClose: () => void;
   onSave: (updated: ContactCard) => void;
@@ -48,29 +46,13 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
   onDelete,
   onOpenSettings,
 }) => {
-  if (!isOpen || !contact) return null;
-
   const [form, setForm] = useState<ContactCard>({ ...contact });
   const [newTag, setNewTag] = useState('');
   const [newNote, setNewNote] = useState('');
   const [noteCategory, setNoteCategory] = useState<TimelineNote['category']>('visit');
   const [isReRecognizing, setIsReRecognizing] = useState(false);
   const [isImageZoomOpen, setIsImageZoomOpen] = useState(false);
-  const [ocrSettings, setOcrSettings] = useState<OcrSettings>(() => getOcrSettings());
   const reUploadInputRef = useRef<HTMLInputElement>(null);
-
-  const handleEngineChange = (next: OcrSettings) => {
-    setOcrSettings(next);
-    saveOcrSettings(next);
-  };
-
-  // 即時監聽與同步全域 AI 辨識設定
-  useEffect(() => {
-    const syncSettings = () => setOcrSettings(getOcrSettings());
-    syncSettings();
-    window.addEventListener('ocr-settings-updated', syncSettings);
-    return () => window.removeEventListener('ocr-settings-updated', syncSettings);
-  }, [isOpen]);
 
   useEffect(() => {
     setForm({ ...contact });
@@ -89,15 +71,9 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
 
   const handleReRecognizeExisting = async () => {
     try {
-      if (ocrSettings.engine === 'cloud' && !ocrSettings.geminiApiKey?.trim()) {
-        if (
-          confirm(
-            '您已啟用雲端 Gemini AI 辨識，但尚未輸入 API Key！\n\n是否立即開啟系統設定視窗填寫 Google Gemini Key？\n（若點「取消」，本次將自動降級以本機離線 OCR 進行辨識）'
-          )
-        ) {
-          if (onOpenSettings) onOpenSettings();
-          return;
-        }
+      if (isMissingApiKey(getOcrSettings())) {
+        onOpenSettings?.();
+        return;
       }
 
       setIsReRecognizing(true);
@@ -143,13 +119,7 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
     } catch (err: unknown) {
       console.error('重新辨識失敗:', err);
       const errMsg = err instanceof Error ? err.message : String(err);
-      if (ocrSettings.engine === 'cloud') {
-        alert(
-          `❌ 雲端 Gemini AI 辨識失敗：\n\n${errMsg}\n\n建議點選下方「🧪 測試」按鈕確認 API Key 連線，或切換為「引擎 A：本機離線 OCR」！`
-        );
-      } else {
-        alert(`名片辨識發生問題：${errMsg}，建議點選「更換/上傳名片圖並辨識」重新選擇原圖！`);
-      }
+      alert(`名片辨識失敗：\n\n${errMsg}`);
     } finally {
       setIsReRecognizing(false);
     }
@@ -160,15 +130,9 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
     if (!file) return;
     e.target.value = '';
     try {
-      if (ocrSettings.engine === 'cloud' && !ocrSettings.geminiApiKey?.trim()) {
-        if (
-          confirm(
-            '您已啟用雲端 Gemini AI 辨識，但尚未輸入 API Key！\n\n是否立即開啟系統設定視窗填寫 Google Gemini Key？\n（若點「取消」，本次將自動降級以本機離線 OCR 進行辨識）'
-          )
-        ) {
-          if (onOpenSettings) onOpenSettings();
-          return;
-        }
+      if (isMissingApiKey(getOcrSettings())) {
+        onOpenSettings?.();
+        return;
       }
 
       setIsReRecognizing(true);
@@ -264,7 +228,7 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
     >
       <div className="w-full max-w-2xl bg-white h-full shadow-2xl flex flex-col overflow-y-auto">
         {/* 頂部 Header */}
-        <div className="sticky top-0 bg-white/95 backdrop-blur-md px-6 py-4 border-b border-slate-200 flex items-center justify-between z-10 shadow-xs">
+        <div className="sticky top-0 bg-white/95 backdrop-blur-md px-4 sm:px-6 py-3 border-b border-slate-200 flex items-center justify-between gap-2 z-10 shadow-xs">
           <div className="flex items-center space-x-3">
             <div
               onClick={() => {
@@ -291,7 +255,7 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
                 )}
                 {form.createdAt && (
                   <span
-                    className="text-[10px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md font-mono"
+                    className="hidden sm:inline text-[10px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md font-mono"
                     title={`建立時間: ${new Date(form.createdAt).toLocaleString('zh-TW', { hour12: false })}`}
                   >
                     建立於 {new Date(form.createdAt).toLocaleDateString('zh-TW')}
@@ -308,7 +272,7 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
                 onSave(form);
                 onClose();
               }}
-              className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold text-xs flex items-center space-x-1.5 shadow-sm transition-colors min-h-[38px]"
+              className="hidden sm:flex whitespace-nowrap px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-semibold text-xs items-center space-x-1.5 shadow-sm transition-colors min-h-[38px]"
             >
               <Save className="w-4 h-4" />
               <span>儲存</span>
@@ -316,7 +280,7 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-1.5 rounded-xl bg-slate-200/70 hover:bg-slate-300/80 text-slate-700 font-bold text-xs flex items-center space-x-1 min-h-[38px] transition-colors"
+              className="px-3 py-1.5 rounded-xl bg-slate-200/70 hover:bg-slate-300/80 text-slate-700 font-bold text-xs flex items-center whitespace-nowrap space-x-1 min-h-[38px] transition-colors"
               title="關閉名片"
             >
               <X className="w-4 h-4" />
@@ -326,7 +290,7 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
         </div>
 
         {/* 內容表單 */}
-        <div className="p-6 space-y-6 flex-1">
+        <div className="p-4 sm:p-6 space-y-5 flex-1 pb-safe">
           {/* 名片原圖預覽與 AI 重新辨識工具列 */}
           <div className="bg-blue-50/60 p-4 rounded-2xl border border-blue-200/80 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -367,79 +331,6 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
                   className="hidden"
                 />
               </div>
-            </div>
-
-            {!form.frontImageId && form.thumbnailDataUrl && (
-              <div className="bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-xl text-[11px] leading-relaxed">
-                ⚠️ <strong>畫質提醒</strong>：此筆為舊版儲存之 <strong>300px 低解析小縮圖</strong>（小字僅 5 像素高）。建議點選上方 <strong>「更換/上傳名片圖並辨識」</strong> 重新選取原始清晰圖片，或於下方切換為 <strong>Gemini 2.5 雲端視覺 AI</strong>。
-              </div>
-            )}
-
-            {/* 引擎快速切換列 */}
-            <div className="bg-white/90 p-3 rounded-xl border border-blue-200/70 space-y-2 text-xs">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="font-semibold text-slate-600 text-[11px]">當前 AI 辨識引擎：</span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleEngineChange({ ...ocrSettings, engine: 'local' })}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
-                      ocrSettings.engine === 'local'
-                        ? 'bg-blue-600 text-white shadow-sm'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    引擎 A：本機離線 OCR (免費)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const latest = getOcrSettings();
-                      handleEngineChange({ ...latest, engine: 'cloud' });
-                      if (!latest.geminiApiKey?.trim()) {
-                        if (onOpenSettings) onOpenSettings();
-                      }
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
-                      ocrSettings.engine === 'cloud'
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                  >
-                    引擎 B：Gemini 視覺 AI
-                  </button>
-                  {onOpenSettings && (
-                    <button
-                      type="button"
-                      onClick={onOpenSettings}
-                      title="開啟名片 AI 辨識與系統設定 (設定 API Key 與測試連線)"
-                      className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 transition-colors"
-                    >
-                      <Settings className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {ocrSettings.engine === 'cloud' && (
-                <div className="flex items-center justify-between text-[11px] pt-1 border-t border-indigo-50 text-indigo-900 bg-indigo-50/40 px-2.5 py-1.5 rounded-lg">
-                  <div className="flex items-center space-x-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>
-                      已啟用 Gemini 視覺 AI：<strong className="font-mono">{ocrSettings.modelName || 'gemini-1.5-flash'}</strong>
-                    </span>
-                  </div>
-                  {onOpenSettings && (
-                    <button
-                      type="button"
-                      onClick={onOpenSettings}
-                      className="text-[11px] font-semibold text-indigo-600 hover:underline flex items-center space-x-0.5"
-                    >
-                      <span>⚙️ 變更金鑰/模型</span>
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
 
             {(form.thumbnailDataUrl || form.frontImageId) && (

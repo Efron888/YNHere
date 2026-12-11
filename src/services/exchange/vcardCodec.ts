@@ -46,24 +46,63 @@ function decodeBase64Utf8(input: string): string {
  * 依據 vCard 屬性標頭解碼欄位值
  */
 function decodeVCardValue(propHeader: string, rawVal: string): string {
-  let val = rawVal.trim();
-  if (propHeader.includes('QUOTED-PRINTABLE')) {
-    val = decodeQuotedPrintable(val);
-  } else if (propHeader.includes('ENCODING=B') || propHeader.includes('BASE64')) {
-    val = decodeBase64Utf8(val);
-  }
-  return val.replace(/\\n/gi, '\n').replace(/\\,/g, ',').replace(/\\;/g, ';').trim();
+  return unescapeVCardText(decodeVCardRaw(propHeader, rawVal));
 }
 
-/**
- * 清理並跳脫 vCard 3.0 欄位文字，防止換行或特殊符號破壞多筆聯絡人結構
- */
+function decodeVCardRaw(propHeader: string, rawVal: string): string {
+  const val = rawVal.trim();
+  if (propHeader.includes('QUOTED-PRINTABLE')) return decodeQuotedPrintable(val);
+  if (propHeader.includes('ENCODING=B') || propHeader.includes('BASE64')) return decodeBase64Utf8(val);
+  return val;
+}
+
+function unescapeVCardText(val: string): string {
+  return val.replace(/\\([nN,;\\])/g, (_, ch: string) => (ch === 'n' || ch === 'N' ? '\n' : ch)).trim();
+}
+
+const ESCAPED_SEMI = '\u0001';
+
+/** 依「未跳脫的分號」拆開結構化欄位 (N / ORG / ADR) */
+function splitStructured(propHeader: string, rawVal: string): string[] {
+  return decodeVCardRaw(propHeader, rawVal)
+    .replace(/\\;/g, ESCAPED_SEMI)
+    .split(';')
+    .map((s) => unescapeVCardText(s.replaceAll(ESCAPED_SEMI, ';')));
+}
+
+/** 依 RFC 2426 跳脫欄位文字 (反斜線、分號、逗號、換行)，避免「Co., Ltd.」之類內容破壞欄位結構 */
 function escapeVCardText(text: string | undefined | null): string {
   if (!text) return '';
   return text
-    .replace(/\r\n|\r|\n/g, '\\n')
-    .trim();
+    .trim()
+    .replace(/\\/g, '\\\\')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,')
+    .replace(/\r\n|\r|\n/g, '\\n');
 }
+
+const COMPOUND_SURNAMES = ['歐陽', '司馬', '諸葛', '上官', '范姜', '張簡', '司徒', '端木', '皇甫', '尉遲'];
+
+/** 拆出姓與名：中文取首字 (含複姓)，英文取最後一個字為姓 */
+export function splitDisplayName(name: string): { family: string; given: string } {
+  const clean = name.trim() || '未命名聯絡人';
+  if (/^\p{Script=Han}+$/u.test(clean)) {
+    if (clean.length < 2 || clean.length > 5) return { family: '', given: clean };
+    const len = clean.length > 2 && COMPOUND_SURNAMES.includes(clean.slice(0, 2)) ? 2 : 1;
+    return { family: clean.slice(0, len), given: clean.slice(len) };
+  }
+  const parts = clean.split(/\s+/);
+  if (/\p{Script=Han}/u.test(clean) || parts.length < 2) return { family: '', given: clean };
+  return { family: parts[parts.length - 1], given: parts.slice(0, -1).join(' ') };
+}
+
+const RIBBON_LABELS: Record<string, string> = {
+  pending: '待聯繫',
+  in_progress: '進行中',
+  follow_up: '回訪',
+  overdue: '已逾期',
+  completed: '已完成',
+};
 
 /**
  * 匯出為 vCard 3.0 (100% 相容 Apple iOS CNContactVCardSerialization 與 Android 多筆聯絡人一次匯入)
@@ -78,19 +117,18 @@ export function exportToVCard(contacts: ContactCard[]): string {
 
   for (const c of contacts) {
     const cleanName = escapeVCardText(c.name || '未命名聯絡人');
-    const lastName = cleanName.length >= 2 ? cleanName.slice(0, 1) : cleanName;
-    const firstName = cleanName.length >= 2 ? cleanName.slice(1) : '';
+    const { family, given } = splitDisplayName(c.name || '未命名聯絡人');
 
     const lines: string[] = [
       'BEGIN:VCARD',
       'VERSION:3.0',
-      'PRODID:-//Apple Inc.//iOS 17.0//EN',
-      `N:${lastName};${firstName};;;`,
+      'PRODID:-//YNHere//Business Card//ZH',
+      `N:${escapeVCardText(family)};${escapeVCardText(given)};;;`,
       `FN:${cleanName}`,
     ];
 
     if (c.company || c.department) {
-      lines.push(`ORG:${escapeVCardText(c.company)};${escapeVCardText(c.department)}`);
+      lines.push(`ORG:${escapeVCardText(c.company)}${c.department ? `;${escapeVCardText(c.department)}` : ''}`);
     }
 
     if (c.jobTitle) {
@@ -98,15 +136,12 @@ export function exportToVCard(contacts: ContactCard[]): string {
     }
 
     // 電話 (100% 純淨 Apple / Android 標準 TEL;TYPE=... 格式，不附加非標準 X-EXT 參數)
-    const extNotes: string[] = [];
     for (const p of c.phones) {
       const type = p.type === 'mobile' ? 'CELL,VOICE' : p.type === 'fax' ? 'WORK,FAX' : 'WORK,VOICE';
       const cleanNum = (p.number || p.normalizedDialString || '').split(',')[0].trim();
       if (!cleanNum) continue;
-      lines.push(`TEL;TYPE=${type}:${cleanNum}`);
-      if (p.extension) {
-        extNotes.push(`${cleanNum} 分機 ${p.extension}`);
-      }
+      // 逗號為撥號暫停：iPhone / Android 撥通後會自動輸入分機
+      lines.push(`TEL;TYPE=${type}:${cleanNum}${p.extension ? `,${p.extension}` : ''}`);
     }
 
     // Email
@@ -126,7 +161,7 @@ export function exportToVCard(contacts: ContactCard[]): string {
     // 地址
     for (const addr of c.addresses) {
       if (addr.trim()) {
-        lines.push(`ADR;TYPE=WORK:;;${escapeVCardText(addr).replace(/;/g, ',')};;;;`);
+        lines.push(`ADR;TYPE=WORK:;;${escapeVCardText(addr)};;;;`);
       }
     }
 
@@ -143,11 +178,9 @@ export function exportToVCard(contacts: ContactCard[]): string {
     if (c.taxId) {
       noteParts.push(`統編: ${escapeVCardText(c.taxId)}`);
     }
-    if (extNotes.length > 0) {
-      noteParts.push(`分機: ${extNotes.join(' / ')}`);
-    }
     if (c.ribbon && c.ribbon.status !== 'none') {
-      noteParts.push(`狀態碼: ${encodeURIComponent(JSON.stringify(c.ribbon))}`);
+      const due = c.ribbon.dueDate ? `（${c.ribbon.dueDate}）` : '';
+      noteParts.push(`追蹤: ${RIBBON_LABELS[c.ribbon.status]} ${escapeVCardText(c.ribbon.taskTitle)}${due}`);
     }
     if (c.timelineNotes.length > 0) {
       noteParts.push(...c.timelineNotes.map((n) => `[${n.createdAt.slice(0, 10)}] ${escapeVCardText(n.content)}`));
@@ -171,6 +204,7 @@ export function generateCompactVCardForQr(c: ContactCard): string {
   const lines: string[] = [
     'BEGIN:VCARD',
     'VERSION:3.0',
+    `N:${escapeVCardText(splitDisplayName(c.name).family)};${escapeVCardText(splitDisplayName(c.name).given)};;;`,
     `FN:${escapeVCardText(c.name)}`,
     `ORG:${escapeVCardText(c.company)}`,
   ];
@@ -182,7 +216,7 @@ export function generateCompactVCardForQr(c: ContactCard): string {
   const phones = [...c.phones].sort((a) => (a.type === 'mobile' ? -1 : 1)).slice(0, 2);
   for (const p of phones) {
     const type = p.type === 'mobile' ? 'CELL' : 'WORK';
-    lines.push(`TEL;TYPE=${type}:${p.normalizedDialString || p.number}`);
+    lines.push(`TEL;TYPE=${type}:${p.number.split(',')[0]}${p.extension ? `,${p.extension}` : ''}`);
   }
 
   // 最多 1 個 Email
@@ -192,7 +226,7 @@ export function generateCompactVCardForQr(c: ContactCard): string {
 
   // 最多 1 個地址
   if (c.addresses.length > 0) {
-    lines.push(`ADR:;;${escapeVCardText(c.addresses[0]).replace(/;/g, ',')};;;;`);
+    lines.push(`ADR:;;${escapeVCardText(c.addresses[0])};;;;`);
   }
 
   lines.push('END:VCARD');
@@ -278,14 +312,14 @@ export function importFromVCard(vcfString: string): ContactCard[] {
       if (propName === 'FN') {
         name = val;
       } else if (propName === 'N') {
-        const nParts = val.split(';').map((s) => s.trim()).filter(Boolean);
+        const nParts = splitStructured(propHeader, rawVal).filter(Boolean);
         if (nParts.length > 0) {
           fallbackN = nParts.join('');
         }
       } else if (propName === 'X-YNHERE-NAME-EN') {
         nameEn = val;
       } else if (propName === 'ORG') {
-        const parts = val.split(';');
+        const parts = splitStructured(propHeader, rawVal);
         company = (parts[0] || '').trim();
         department = (parts[1] || '').trim();
       } else if (propName === 'TITLE') {
@@ -318,7 +352,18 @@ export function importFromVCard(vcfString: string): ContactCard[] {
                 noteExtMap.set(m[1].trim(), m[2].trim());
               }
             }
+          } else if (trimmedNl.startsWith('追蹤:')) {
+            const m = trimmedNl.match(/^追蹤:\s*(\S+)\s*(.*?)(?:（(\d{4}-[^）]+)）)?$/);
+            const status = m && Object.keys(RIBBON_LABELS).find((k) => RIBBON_LABELS[k] === m[1]);
+            if (m && status) {
+              ribbon = {
+                status: status as ContactCard['ribbon']['status'],
+                taskTitle: m[2].trim(),
+                ...(m[3] ? { dueDate: m[3] } : {}),
+              };
+            }
           } else if (trimmedNl.startsWith('狀態碼:')) {
+            // 相容 v2.5 以前匯出的檔案
             const rawRibbon = trimmedNl.replace(/^狀態碼:\s*/, '').trim();
             try {
               const decodedJson = rawRibbon.startsWith('{') ? rawRibbon : decodeURIComponent(rawRibbon);
@@ -354,7 +399,7 @@ export function importFromVCard(vcfString: string): ContactCard[] {
       } else if (propName === 'URL') {
         websites.push(val);
       } else if (propName === 'ADR') {
-        const parts = val.split(';').map((s) => s.trim());
+        const parts = splitStructured(propHeader, rawVal);
         const street = parts[2] || parts.filter(Boolean).join('');
         if (street) addresses.push(street);
       } else if (propName === 'CATEGORIES') {

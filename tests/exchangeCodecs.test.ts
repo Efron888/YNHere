@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ContactCard } from '../src/types/contact';
-import { exportToVCard, importFromVCard, generateCompactVCardForQr } from '../src/services/exchange/vcardCodec';
+import { exportToVCard, importFromVCard, splitDisplayName, generateCompactVCardForQr } from '../src/services/exchange/vcardCodec';
+import { toGooglePerson } from '../src/services/exchange/googleContacts';
 import { exportToYnpack, importFromYnpack } from '../src/services/exchange/ynpackArchive';
 import { exportToCsv, parseCsvToContacts } from '../src/services/exchange/tabularCodec';
 import { exportRibbonToIcs } from '../src/services/exchange/calendarIcs';
@@ -66,7 +67,7 @@ describe('vCard 3.0 編解碼器 (vcardCodec)', () => {
       ribbon: { status: 'in_progress', taskTitle: '寄送報價單: 確認規格', dueDate: '2026-11-10T14:00:00.000Z' },
     });
     const c3 = createDummyContact({
-      name: '蔡金波',
+      name: '陳小明',
     });
     const vcf = exportToVCard([c1, c2, c3]);
     // 確保完全不含非標準 X-YNHERE-* 屬性或 TEL;...;X-EXT= 參數，確保 iOS 17/18 CNContactVCardSerialization 100% 批次匯入
@@ -80,7 +81,7 @@ describe('vCard 3.0 編解碼器 (vcardCodec)', () => {
     expect(imported[1].name).toBe('李小華');
     expect(imported[1].ribbon.status).toBe('in_progress');
     expect(imported[1].ribbon.taskTitle).toBe('寄送報價單: 確認規格');
-    expect(imported[2].name).toBe('蔡金波');
+    expect(imported[2].name).toBe('陳小明');
     expect(imported[0].phones.find((p) => p.type === 'work')?.extension).toBe('101');
   });
 
@@ -95,15 +96,15 @@ describe('vCard 3.0 編解碼器 (vcardCodec)', () => {
       'END:VCARD',
       'BEGIN:VCARD',
       'VERSION:3.0',
-      'N:蔡;金波;;;',
-      'FN:蔡金波',
-      'item1.TEL;type=CELL;type=VOICE;type=pref:0972-761-915',
-      'item2.EMAIL;type=INTERNET:tsai@spil.com.tw',
+      'N:陳;小明;;;',
+      'FN:陳小明',
+      'item1.TEL;type=CELL;type=VOICE;type=pref:0900-000-111',
+      'item2.EMAIL;type=INTERNET:ming@example.com.tw',
       'END:VCARD',
       'BEGIN:VCARD',
       'VERSION:3.0',
-      'N:詹;睿源;;;',
-      'TEL;TYPE=CELL:0978-893-537',
+      'N:林;小華;;;',
+      'TEL;TYPE=CELL:0900-000-222',
       'END:VCARD',
     ].join('\r\n');
 
@@ -111,11 +112,34 @@ describe('vCard 3.0 編解碼器 (vcardCodec)', () => {
     expect(imported.length).toBe(3);
     expect(imported[0].name).toBe('劉景文');
     expect(imported[0].phones[0].number).toBe('0935-169-153');
-    expect(imported[1].name).toBe('蔡金波');
-    expect(imported[1].phones[0].number).toBe('0972-761-915');
-    expect(imported[1].emails[0]).toBe('tsai@spil.com.tw');
-    expect(imported[2].name).toBe('詹睿源');
-    expect(imported[2].phones[0].number).toBe('0978-893-537');
+    expect(imported[1].name).toBe('陳小明');
+    expect(imported[1].phones[0].number).toBe('0900-000-111');
+    expect(imported[1].emails[0]).toBe('ming@example.com.tw');
+    expect(imported[2].name).toBe('林小華');
+    expect(imported[2].phones[0].number).toBe('0900-000-222');
+  });
+
+  it('英文姓名、中文單姓與複姓都要正確拆成姓與名', () => {
+    expect(splitDisplayName('John Smith')).toEqual({ family: 'Smith', given: 'John' });
+    expect(splitDisplayName('劉景文')).toEqual({ family: '劉', given: '景文' });
+    expect(splitDisplayName('歐陽娜娜')).toEqual({ family: '歐陽', given: '娜娜' });
+    expect(splitDisplayName('陳明 David')).toEqual({ family: '', given: '陳明 David' });
+  });
+
+  it('含逗號、分號的公司與地址應跳脫，且往返後不變', () => {
+    const c = createDummyContact({ company: 'Foo; Bar Co., Ltd.', addresses: ['5F, No.1; Rd.'] });
+    const vcf = exportToVCard([c]);
+    expect(vcf).toContain('ORG:Foo\\; Bar Co.\\, Ltd.;雲端架構處');
+    const [back] = importFromVCard(vcf);
+    expect(back.company).toBe('Foo; Bar Co., Ltd.');
+    expect(back.department).toBe('雲端架構處');
+    expect(back.addresses).toEqual(['5F, No.1; Rd.']);
+  });
+
+  it('分機以撥號暫停附在號碼後，備註不得出現編碼亂碼', () => {
+    const vcf = exportToVCard([createDummyContact({})]);
+    expect(vcf).toContain('02-2345-6789,101');
+    expect(vcf).not.toContain('%7B');
   });
 
   it('QR Code 精簡版 vCard 必須控制在 700 Bytes 以內', () => {
@@ -226,5 +250,16 @@ describe('零後端 URL Hash 加密分享 (urlShareCodec)', () => {
   it('若傳入超過 10 張名片應拋出容量上限保護錯誤', () => {
     const manyContacts = Array.from({ length: 11 }, (_, i) => createDummyContact({ name: `聯絡人${i}` }));
     expect(() => encodeContactsToUrlHash(manyContacts)).toThrowError(/超過 10 張/);
+  });
+});
+
+describe('Google 通訊錄批次寫入', () => {
+  it('轉成 People API 格式', () => {
+    const p = toGooglePerson(createDummyContact({}));
+    expect(p.names).toEqual([{ familyName: '王', givenName: '大明' }]);
+    expect(p.phoneNumbers).toEqual([
+      { value: '0912-345-678', type: 'mobile' },
+      { value: '02-2345-6789,101', type: 'work' },
+    ]);
   });
 });

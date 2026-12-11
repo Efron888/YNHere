@@ -172,3 +172,14 @@ export function mergeContacts(existing: ContactCard, incoming: ContactCard): Con
 
   return merged;
 }
+
+/** 在名單中找出與此名片為同一人的聯絡人 */
+export function findDuplicate(card: ContactCard, list: ContactCard[]): ContactCard | undefined {
+  const name = card.name.trim();
+  return list.find(
+    (c) =>
+      c.id === card.id ||
+      (Boolean(name) && name !== '未命名聯絡人' && c.name.trim() === name) ||
+      calculateDuplicateScore(c, card) >= 0.75
+  );
+}

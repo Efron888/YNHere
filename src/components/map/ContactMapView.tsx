@@ -154,7 +154,7 @@ export const ContactMapView: React.FC<ContactMapViewProps> = ({ contacts, onSele
   const defaultCenter: [number, number] = [23.973, 120.982];
 
   return (
-    <div className="w-full h-[calc(100vh-12rem)] rounded-3xl overflow-hidden border border-slate-200 shadow-sm relative">
+    <div className="w-full h-[calc(100vh-12rem)] rounded-3xl overflow-hidden border border-slate-200 shadow-sm relative isolate">
       <MapContainer
         center={mappedContacts.length > 0 ? [mappedContacts[0].lat, mappedContacts[0].lng] : defaultCenter}
         zoom={mappedContacts.length > 0 ? 14 : 8}

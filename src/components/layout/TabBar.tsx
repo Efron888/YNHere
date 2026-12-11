@@ -27,7 +27,7 @@ export const TabBar: React.FC<TabBarProps> = ({
           }`}
         >
           <Users className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px]">聯絡人</span>
+          <span className="text-[11px]">聯絡人</span>
         </button>
 
         <button
@@ -37,7 +37,7 @@ export const TabBar: React.FC<TabBarProps> = ({
           }`}
         >
           <MapPin className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px]">人脈地圖</span>
+          <span className="text-[11px]">人脈地圖</span>
         </button>
 
         {/* 中央突出相機掃描按鈕 */}
@@ -58,7 +58,7 @@ export const TabBar: React.FC<TabBarProps> = ({
           }`}
         >
           <UserCheck className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px]">我的名片</span>
+          <span className="text-[11px]">我的名片</span>
         </button>
 
         <button
@@ -66,7 +66,7 @@ export const TabBar: React.FC<TabBarProps> = ({
           className="flex flex-col items-center py-1 px-2 rounded-lg text-slate-500 hover:text-slate-800 transition-colors"
         >
           <ArrowLeftRight className="w-5 h-5 mb-0.5" />
-          <span className="text-[10px]">交換/備份</span>
+          <span className="text-[11px]">備份分享</span>
         </button>
       </nav>
 

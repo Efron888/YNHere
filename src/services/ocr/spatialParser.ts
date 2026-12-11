@@ -26,7 +26,13 @@ const COMMON_SURNAMES = new Set([
   '潘', '朱', '簡', '彭', '游', '詹', '胡', '施', '沈', '余',
   '盧', '梁', '趙', '顏', '柯', '翁', '魏', '孫', '樊', '鄧',
   '范', '方', '宋', '溫', '戴', '龔', '康', '傅', '古', '石',
-  '歐陽', '司馬', '諸葛', '范姜', '張簡',
+  '馬', '丁', '于', '毛', '王', '尤', '尹', '孔', '巫', '田', '白', '池', '任', '伍', '朴', '杜', '汪', '邵', '阮', '俞',
+  '侯', '姚', '姜', '柳', '洪', '紀', '胥', '倪', '唐', '夏', '徐', '殷', '秦', '翁', '袁', '馮', '涂', '凌', '凃', '連',
+  '康', '章', '符', '童', '喬', '湯', '程', '華', '辜', '鄒', '路', '董', '葛', '裴', '雷', '賀', '管', '甘', '包', '史',
+  '左', '卓', '官', '官', '易', '武', '金', '房', '季', '宗', '駱', '閻', '鍾', '韓', '薛', '藍', '譚', '關', '嚴', '龐',
+  '蘭', '饒', '顧', '柴', '桂', '梅', '麥', '盛', '鄔', '喻', '熊', '滕', '潭', '錢', '霍', '鮑', '應', '戚', '畢', '車',
+  '歐', '萬', '黎', '賈', '樂', '翟', '寧', '蒲', '成', '佘', '危', '向', '艾', '米', '曹', '崔', '田', '巴', '尚', '商',
+  '歐陽', '司馬', '諸葛', '范姜', '張簡', '上官', '司徒',
 ]);
 
 // Tesseract chi_tra 常見將姓氏誤判之形近字映射 (僅套用於 3 字人名首字)
@@ -103,9 +109,12 @@ const FULL_COMPANY_SUFFIX_REGEX =
 const DEPARTMENT_REGEX =
   /(?:\b[A-Z]{2,6}\s*)?[\u4e00-\u9fa5]{2,12}(?:事業群|事業部|事業處|總處|研發處|技術處|管理處|業務處|行銷處|資訊處|財務處|設計部|工程部|業務部|行銷部|資訊部|管理部|財務部|人資部|採購部|品保部|製造部|代理部|開發部|服務部|專案部|產品部|部門|中心|處|部|課|室|(?:(?<!技)科(?!技)))/g;
 
+// .test() 不可用帶 g 旗標的正則：lastIndex 會殘留，導致判斷時對時錯
+const DEPARTMENT_TEST_REGEX = new RegExp(DEPARTMENT_REGEX.source);
+
 // 絕對不可作為人名的產業/公司/欄位詞根
 const NON_NAME_SUBSTRINGS_REGEX =
-  /(?:台灣|臺灣|台北|臺北|新北|桃園|新竹|台中|臺中|台南|臺南|高雄|電話|手機|傳真|統編|編號|統一|地址|信箱|網址|公司|企業|集團|機械|科技|電腦|電子|能源|材料|工業|國際|實業|自動|電控|事業|產品|代理|工程|設計|系統|資訊|網路|數位|半導體|光電|生技|建設|開發|貿易|物流|顧問|金融|證券|保險|銀行|醫院|診所|中心|部門|有限|股份|太極|盛新|廣運|廣連|金運|純一|信號)/;
+  /(?:台灣|臺灣|台北|臺北|新北|桃園|新竹|台中|臺中|台南|臺南|高雄|電話|手機|傳真|統編|編號|統一|地址|信箱|網址|公司|企業|集團|機械|科技|電腦|電子|能源|材料|工業|國際|實業|自動|電控|事業|產品|代理|工程|設計|系統|資訊|網路|數位|半導體|光電|生技|建設|開發|貿易|物流|顧問|金融|證券|保險|銀行|醫院|診所|中心|部門|有限|股份|太極|盛新|廣運|廣連|金運|純一|信號|技術|製造|智慧|開發)/;
 
 const TITLE_KEYWORDS = [
   '董事長', '執行長', '總經理', '資深副總經理', '副總經理', '資深副總', '副總',
@@ -426,7 +435,8 @@ export function parseSpatialLayout(
         workingText = workingText.replace(labeledTaxMatch[0], ' ');
         purelyConsumed = true;
       }
-    } else if (!result.taxId) {
+    } else if (!result.taxId && !/(?:電話|傳真|手機|行動|TEL|FAX|[(（]0\d{1,3}[)）])/i.test(workingText)) {
+      // 市話「(04)25609512」去掉區碼也是 8 碼，不可當成統編
       const standaloneTaxMatch = workingText.match(/(?:[:：;-]\s*|\b)(\d{7,8})\b(?![-\d])/);
       if (standaloneTaxMatch) {
         const cand = normalizeTaiwanTaxId(standaloneTaxMatch[1]);
@@ -612,7 +622,7 @@ export function parseSpatialLayout(
         /^[\u4e00-\u9fa5]{2,4}$/.test(tokens[0]) &&
         (COMMON_SURNAMES.has(tokens[0][0]) || COMMON_SURNAMES.has(tokens[0].slice(0, 2))) &&
         !TITLE_KEYWORDS.some((kw) => tokens[0].includes(kw)) &&
-        !DEPARTMENT_REGEX.test(tokens[0]);
+        !DEPARTMENT_TEST_REGEX.test(tokens[0]);
 
       if (!startsWithChineseName) {
         const chineseTitleParts = text.match(/[\u4e00-\u9fa5]+/g);
@@ -640,7 +650,7 @@ export function parseSpatialLayout(
         if (
           COMPANY_KEYWORDS_REGEX.test(part) ||
           TITLE_KEYWORDS.some((kw) => part.includes(kw)) ||
-          DEPARTMENT_REGEX.test(part) ||
+          DEPARTMENT_TEST_REGEX.test(part) ||
           NON_NAME_SUBSTRINGS_REGEX.test(part)
         ) {
           continue;

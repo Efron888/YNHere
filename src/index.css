@@ -17,3 +17,21 @@ html, body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* iPhone 瀏海與底部橫條的安全區 */
+@utility pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* iOS：輸入框字級小於 16px 時一點就會自動放大整頁 */
+@media (pointer: coarse) {
+  input:not([type='checkbox']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+button {
+  touch-action: manipulation;
+}

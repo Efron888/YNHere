@@ -68,6 +68,8 @@ export const ContactCardSchema = z.object({
   timelineNotes: z.array(TimelineNoteSchema).default([]),
   careerHistory: z.array(CareerSnapshotSchema).default([]),
   isMyDigitalCard: z.boolean().default(false),
+  // 已加入手機通訊錄的時間；未設定代表還沒加入
+  phoneSavedAt: z.string().datetime().optional(),
 });
 
 export type ContactCard = z.infer<typeof ContactCardSchema>;

@@ -37,7 +37,7 @@ export function encodeContactsToUrlHash(contacts: ContactCard[]): string {
 
   const dtos: SharedContactDto[] = contacts.map((c) => {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { frontImageId, backImageId, thumbnailDataUrl, ...pureFields } = c;
+    const { frontImageId, backImageId, thumbnailDataUrl, phoneSavedAt, ...pureFields } = c;
     return pureFields;
   });
 
