@@ -136,7 +136,7 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
       }
 
       setIsReRecognizing(true);
-      const detected = await detectAndCropCards(file, 'single');
+      const detected = await detectAndCropCards(file);
       if (detected.length === 0) return;
       const item = detected[0];
       const partial = await recognizeBusinessCard(

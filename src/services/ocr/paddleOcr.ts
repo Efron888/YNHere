@@ -70,6 +70,36 @@ function call<T>(worker: Worker, msg: Record<string, unknown>, transfer: Transfe
   });
 }
 
+let workerRef: Worker | null = null;
+
+/** 共用的背景執行緒（辨識與裁切都在這裡跑，不卡畫面） */
+function getWorker(): Worker {
+  if (workerRef) return workerRef;
+  const worker = new Worker(new URL('./paddle.worker.ts', import.meta.url), { type: 'module' });
+  const fail = (message: string) => {
+    pending.forEach((p) => p.reject(new Error(message)));
+    pending.clear();
+    worker.terminate();
+    if (workerRef === worker) workerRef = null;
+    enginePromise = null;
+  };
+  worker.onmessage = (e: MessageEvent<{ id: number; result?: unknown; error?: string }>) => {
+    const p = pending.get(e.data.id);
+    if (!p) return;
+    pending.delete(e.data.id);
+    if (e.data.error !== undefined) p.reject(new Error(e.data.error));
+    else p.resolve(e.data.result);
+  };
+  worker.onerror = () => fail('辨識引擎無法啟動，請確認網路後再試一次');
+  workerRef = worker;
+  return worker;
+}
+
+function resetWorker(): void {
+  workerRef?.terminate();
+  workerRef = null;
+}
+
 async function startEngine(): Promise<Worker> {
   // 上次辨識到一半整頁被系統關掉（記憶體不足），改用輕量模型
   if (localStorage.getItem(BUSY_KEY)) localStorage.setItem(LITE_KEY, '1');
@@ -81,21 +111,7 @@ async function startEngine(): Promise<Worker> {
     loaded += n;
     progressListener?.({ loaded, total: SIZES[model] });
   };
-  const worker = new Worker(new URL('./paddle.worker.ts', import.meta.url), { type: 'module' });
-  const fail = (message: string) => {
-    pending.forEach((p) => p.reject(new Error(message)));
-    pending.clear();
-    worker.terminate();
-    enginePromise = null;
-  };
-  worker.onmessage = (e: MessageEvent<{ id: number; result?: unknown; error?: string }>) => {
-    const p = pending.get(e.data.id);
-    if (!p) return;
-    pending.delete(e.data.id);
-    if (e.data.error !== undefined) p.reject(new Error(e.data.error));
-    else p.resolve(e.data.result);
-  };
-  worker.onerror = () => fail('辨識引擎無法啟動，請確認網路後再試一次');
+  const worker = getWorker();
 
   const urls: string[] = [];
   try {
@@ -104,7 +120,7 @@ async function startEngine(): Promise<Worker> {
     await guarded(() => call(worker, { type: 'init', model, detUrl: urls[0], recUrl: urls[1] }));
     return worker;
   } catch (err) {
-    worker.terminate();
+    resetWorker();
     throw err;
   } finally {
     urls.forEach((u) => URL.revokeObjectURL(u));
@@ -165,4 +181,27 @@ export async function recognizeLines(
     call<OcrItem[]>(worker, { type: 'predict', data: data.buffer, width, height }, [data.buffer])
   );
   return { lines: toOcrLines(items), size: { width, height } };
+}
+
+export interface CroppedImage {
+  data: ArrayBuffer;
+  width: number;
+  height: number;
+}
+
+/** 找出照片中的名片並拉正；找不到回傳空陣列。逾時或失敗由呼叫端改用原圖 */
+export async function cropCardsInWorker(image: ImageData, timeoutMs = 20000): Promise<CroppedImage[]> {
+  const worker = getWorker();
+  const buf = image.data.slice().buffer;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      call<CroppedImage[]>(worker, { type: 'crop', data: buf, width: image.width, height: image.height }, [buf]),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('裁切逾時')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

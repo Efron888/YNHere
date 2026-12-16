@@ -1,9 +1,16 @@
-export interface DetectedCard {
-  id: string;
+import { cropCardsInWorker } from '../ocr/paddleOcr';
+
+export interface CardImage {
   blob: Blob;
   thumbnailDataUrl: string;
   width: number;
   height: number;
+}
+
+export interface DetectedCard extends CardImage {
+  id: string;
+  /** 自動裁切過時保留原圖，讓使用者可以換回來 */
+  original?: CardImage;
 }
 
 /**
@@ -118,27 +125,40 @@ export async function canvasToSafeBlob(canvas: HTMLCanvasElement): Promise<Blob>
   });
 }
 
+async function canvasToCardImage(canvas: HTMLCanvasElement): Promise<CardImage> {
+  return {
+    blob: await canvasToSafeBlob(canvas),
+    thumbnailDataUrl: generateThumbnailDataUrl(canvas),
+    width: canvas.width,
+    height: canvas.height,
+  };
+}
+
 /**
- * 名片偵測與切分管線
- * 支援多張切分，若桌面雜訊過多則自動 Fallback 為單張裁切
+ * 名片偵測與裁切：找出照片中每張名片的四個角、拉正後各自成一張圖
+ * 找不到名片邊緣（或照片本來就裁好了）就用原圖
  */
-export async function detectAndCropCards(
-  imageSource: Blob | File | string,
-  _mode: 'single' | 'batch' = 'single'
-): Promise<DetectedCard[]> {
-  const { canvas } = await loadImageAndDownsample(imageSource, 1920);
+export async function detectAndCropCards(imageSource: Blob | File | string): Promise<DetectedCard[]> {
+  const { canvas, ctx } = await loadImageAndDownsample(imageSource, 1920);
+  const original = await canvasToCardImage(canvas);
 
-  // 單張模式或 Fallback
-  const cardBlob = await canvasToSafeBlob(canvas);
-  const thumbUrl = generateThumbnailDataUrl(canvas);
+  let crops: Awaited<ReturnType<typeof cropCardsInWorker>> = [];
+  try {
+    crops = await cropCardsInWorker(ctx.getImageData(0, 0, canvas.width, canvas.height));
+  } catch {
+    crops = [];
+  }
+  if (crops.length === 0) return [{ id: crypto.randomUUID(), ...original }];
 
-  return [
-    {
-      id: crypto.randomUUID(),
-      blob: cardBlob,
-      thumbnailDataUrl: thumbUrl,
-      width: canvas.width,
-      height: canvas.height,
-    },
-  ];
+  const result: DetectedCard[] = [];
+  for (const c of crops) {
+    const out = document.createElement('canvas');
+    out.width = c.width;
+    out.height = c.height;
+    const octx = out.getContext('2d');
+    if (!octx) continue;
+    octx.putImageData(new ImageData(new Uint8ClampedArray(c.data), c.width, c.height), 0, 0);
+    result.push({ id: crypto.randomUUID(), ...(await canvasToCardImage(out)), original });
+  }
+  return result.length ? result : [{ id: crypto.randomUUID(), ...original }];
 }

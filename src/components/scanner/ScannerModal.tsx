@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Camera, Images, RotateCw, Trash2, UserPlus, AlertTriangle, Sparkles } from 'lucide-react';
-import { detectAndCropCards } from '../../services/cv/cardDetector';
+import { detectAndCropCards, CardImage } from '../../services/cv/cardDetector';
 import { CardImageLightbox } from '../common/CardImageLightbox';
 import { recognizeBusinessCardsFromImage, getOcrSettings, saveOcrSettings, isMissingApiKey, ENGINE_LABELS, OcrSettings } from '../../services/ocr/ocrEngine';
 import { onModelProgress, preloadPaddle, ModelProgress } from '../../services/ocr/paddleOcr';
@@ -46,6 +46,9 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
   const cameraRef = useRef<HTMLInputElement>(null);
   // 辨識佇列：辨識進行中也能繼續拍下一張
   const queue = useRef<File[]>([]);
+  // 自動裁切過的照片：imageId → 裁切圖與原圖，可以切換
+  const imageChoices = useRef(new Map<string, { cropped: CardImage; original: CardImage }>());
+  const [showingOriginal, setShowingOriginal] = useState<Set<string>>(new Set());
   const running = useRef(false);
 
   useEffect(() => {
@@ -63,6 +66,32 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
     return () => onModelProgress(null);
   }, [isOpen, ocrSettings.engine]);
 
+  const putImage = async (id: string, img: CardImage) =>
+    db.cardImages.put({
+      id,
+      mimeType: img.blob.type === 'image/webp' ? 'image/webp' : 'image/jpeg',
+      data: new Uint8Array(await img.blob.arrayBuffer()),
+      width: img.width,
+      height: img.height,
+      createdAt: new Date().toISOString(),
+    });
+
+  /** 自動裁切不理想時換回原圖（或再換回裁切） */
+  const toggleOriginal = async (imageId: string) => {
+    const choice = imageChoices.current.get(imageId);
+    if (!choice) return;
+    const toOriginal = !showingOriginal.has(imageId);
+    const img = toOriginal ? choice.original : choice.cropped;
+    await putImage(imageId, img);
+    setCards((prev) => prev.map((c) => (c.frontImageId === imageId ? { ...c, thumbnailDataUrl: img.thumbnailDataUrl } : c)));
+    setShowingOriginal((prev) => {
+      const next = new Set(prev);
+      if (toOriginal) next.add(imageId);
+      else next.delete(imageId);
+      return next;
+    });
+  };
+
   const recognizeFile = async (file: File): Promise<ContactCard[]> => {
     const result: ContactCard[] = [];
     for (const item of await detectAndCropCards(file)) {
@@ -72,14 +101,8 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
         item.thumbnailDataUrl
       );
       const imageId = crypto.randomUUID();
-      await db.cardImages.put({
-        id: imageId,
-        mimeType: item.blob.type === 'image/webp' ? 'image/webp' : 'image/jpeg',
-        data: new Uint8Array(await item.blob.arrayBuffer()),
-        width: item.width,
-        height: item.height,
-        createdAt: new Date().toISOString(),
-      });
+      await putImage(imageId, item);
+      if (item.original) imageChoices.current.set(imageId, { cropped: item, original: item.original });
       for (const p of partials) {
         const now = new Date().toISOString();
         result.push({
@@ -167,6 +190,8 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
       const saved = await onSave(cleaned, separateIds);
       setCards([]);
       setSeparateIds(new Set());
+      imageChoices.current.clear();
+      setShowingOriginal(new Set());
       setErrors([]);
       onClose();
       if (thenAddToPhone) onAddToPhone(saved);
@@ -305,14 +330,28 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
             return (
               <div key={card.id} data-testid="scanned-card" className="rounded-2xl border border-slate-200 bg-slate-50 p-3 space-y-2.5">
                 <div className="flex gap-3">
-                  <button
-                    type="button"
-                    aria-label="放大名片照片"
-                    onClick={() => setZoomTarget(card)}
-                    className="flex-1 h-28 rounded-xl bg-white border border-slate-200 overflow-hidden"
-                  >
-                    <img src={card.thumbnailDataUrl} alt="" className="w-full h-full object-contain" />
-                  </button>
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <button
+                      type="button"
+                      aria-label="放大名片照片"
+                      onClick={() => setZoomTarget(card)}
+                      className="w-full h-28 rounded-xl bg-white border border-slate-200 overflow-hidden"
+                    >
+                      <img src={card.thumbnailDataUrl} alt="" className="w-full h-full object-contain" />
+                    </button>
+                    {card.frontImageId && imageChoices.current.has(card.frontImageId) && (
+                      <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+                        <span>{showingOriginal.has(card.frontImageId) ? '目前是原圖' : '已自動裁切'}</span>
+                        <button
+                          type="button"
+                          onClick={() => toggleOriginal(card.frontImageId!)}
+                          className="min-h-[32px] px-2 font-bold text-blue-700"
+                        >
+                          {showingOriginal.has(card.frontImageId) ? '改回裁切' : '裁錯了，用原圖'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   <button
                     type="button"
                     aria-label={`移除 ${card.name}`}
