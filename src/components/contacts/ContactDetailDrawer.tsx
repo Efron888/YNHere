@@ -16,11 +16,12 @@ import {
   Upload,
   RotateCw,
   ZoomIn,
+  Crop,
 } from 'lucide-react';
 import { ContactCard, RibbonTask, TimelineNote } from '../../types/contact';
 import { CardImageLightbox } from '../common/CardImageLightbox';
 import { exportRibbonToIcs } from '../../services/exchange/calendarIcs';
-import { detectAndCropCards } from '../../services/cv/cardDetector';
+import { detectAndCropCards, CardImage } from '../../services/cv/cardDetector';
 import {
   recognizeBusinessCard,
   getOcrSettings,
@@ -52,10 +53,16 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
   const [noteCategory, setNoteCategory] = useState<TimelineNote['category']>('visit');
   const [isReRecognizing, setIsReRecognizing] = useState(false);
   const [isImageZoomOpen, setIsImageZoomOpen] = useState(false);
+  const [isCropping, setIsCropping] = useState(false);
+  const [cropMessage, setCropMessage] = useState('');
+  // 裁切前的原圖：關掉這頁之前都可以改回來
+  const [beforeCrop, setBeforeCrop] = useState<CardImage | null>(null);
   const reUploadInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setForm({ ...contact });
+    setBeforeCrop(null);
+    setCropMessage('');
   }, [contact]);
 
   // 鎖定背景 body 滾動，確保視窗最右側拉條是名片專屬滾動條，避免誤操作拉到背景
@@ -68,6 +75,81 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
       };
     }
   }, [isOpen]);
+
+  /** 讀出目前名片照片（完整圖優先，沒有就用縮圖） */
+  const loadCurrentImage = async (): Promise<CardImage | null> => {
+    if (form.frontImageId) {
+      const stored = await db.cardImages.get(form.frontImageId);
+      if (stored) {
+        return {
+          blob: new Blob([stored.data as unknown as BlobPart], { type: stored.mimeType }),
+          thumbnailDataUrl: form.thumbnailDataUrl || '',
+          width: stored.width || 0,
+          height: stored.height || 0,
+        };
+      }
+    }
+    if (form.thumbnailDataUrl) {
+      const blob = await (await fetch(form.thumbnailDataUrl)).blob();
+      return { blob, thumbnailDataUrl: form.thumbnailDataUrl, width: 0, height: 0 };
+    }
+    return null;
+  };
+
+  const applyImage = async (img: CardImage) => {
+    const imageId = form.frontImageId || crypto.randomUUID();
+    await db.cardImages.put({
+      id: imageId,
+      mimeType: img.blob.type === 'image/webp' ? 'image/webp' : 'image/jpeg',
+      data: new Uint8Array(await img.blob.arrayBuffer()),
+      width: img.width,
+      height: img.height,
+      createdAt: new Date().toISOString(),
+    });
+    const updated: ContactCard = {
+      ...form,
+      updatedAt: new Date().toISOString(),
+      frontImageId: imageId,
+      thumbnailDataUrl: img.thumbnailDataUrl,
+    };
+    setForm(updated);
+    onSave(updated);
+  };
+
+  /** 把舊照片裁成名片大小並拉正 */
+  const handleCropExisting = async () => {
+    setCropMessage('');
+    setIsCropping(true);
+    try {
+      const current = await loadCurrentImage();
+      if (!current) return;
+      const found = (await detectAndCropCards(current.blob)).filter((d) => d.original);
+      if (found.length === 0) {
+        setCropMessage('找不到名片邊緣（可能已經裁好了），照片沒有變更。');
+        return;
+      }
+      // 照片裡有好幾張名片時，取最大的那張
+      const best = found.reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a));
+      await applyImage(best);
+      setBeforeCrop(current.width && current.thumbnailDataUrl ? current : best.original!);
+      setCropMessage(
+        found.length > 1
+          ? `照片裡有 ${found.length} 張名片，留下最大的那張。不對的話按「改回原圖」。`
+          : '已裁好。不滿意可以按「改回原圖」，關掉這頁後就不能改回。'
+      );
+    } catch (err) {
+      setCropMessage(`裁切失敗：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsCropping(false);
+    }
+  };
+
+  const handleUndoCrop = async () => {
+    if (!beforeCrop) return;
+    await applyImage(beforeCrop);
+    setBeforeCrop(null);
+    setCropMessage('已改回原圖。');
+  };
 
   const handleReRecognizeExisting = async () => {
     try {
@@ -314,6 +396,17 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
                     <span>{isReRecognizing ? '正在辨識中...' : '重新 AI 辨識此圖'}</span>
                   </button>
                 )}
+                {(form.thumbnailDataUrl || form.frontImageId) && (
+                  <button
+                    type="button"
+                    disabled={isReRecognizing || isCropping}
+                    onClick={beforeCrop ? handleUndoCrop : handleCropExisting}
+                    className="px-3 py-1.5 rounded-xl bg-white border border-blue-300 hover:bg-blue-50 text-blue-800 text-xs font-semibold flex items-center space-x-1 disabled:opacity-50"
+                  >
+                    {isCropping ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : <Crop className="w-3.5 h-3.5" />}
+                    <span>{isCropping ? '裁切中...' : beforeCrop ? '改回原圖' : '裁切照片'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={isReRecognizing}
@@ -333,6 +426,11 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
               </div>
             </div>
 
+            {cropMessage && (
+              <p role="status" className="text-xs text-blue-900">
+                {cropMessage}
+              </p>
+            )}
             {(form.thumbnailDataUrl || form.frontImageId) && (
               <div className="space-y-1.5">
                 <div
