@@ -187,6 +187,8 @@ export interface CroppedImage {
   data: ArrayBuffer;
   width: number;
   height: number;
+  /** 名片四角（照片座標） */
+  quad: [number, number][];
 }
 
 /** 找出照片中的名片並拉正；找不到回傳空陣列。逾時或失敗由呼叫端改用原圖 */
@@ -204,4 +206,10 @@ export async function cropCardsInWorker(image: ImageData, timeoutMs = 20000): Pr
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** 依手動調整的四角裁切 */
+export async function warpInWorker(image: ImageData, quads: [number, number][][]): Promise<CroppedImage[]> {
+  const buf = image.data.slice().buffer;
+  return call<CroppedImage[]>(getWorker(), { type: 'warp', data: buf, width: image.width, height: image.height, quads }, [buf]);
 }

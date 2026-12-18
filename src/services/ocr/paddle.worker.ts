@@ -1,12 +1,13 @@
 /// <reference lib="webworker" />
 import { PaddleOCR } from '@paddleocr/paddleocr-js';
 import cvModule from '@techstark/opencv-js';
-import { cropCards } from '../cv/cropCards';
+import { cropCards, warpQuads, Point } from '../cv/cropCards';
 
 type Request =
   | { id: number; type: 'init'; model: string; detUrl: string; recUrl: string }
   | { id: number; type: 'predict'; data: ArrayBuffer; width: number; height: number }
-  | { id: number; type: 'crop'; data: ArrayBuffer; width: number; height: number };
+  | { id: number; type: 'crop'; data: ArrayBuffer; width: number; height: number }
+  | { id: number; type: 'warp'; data: ArrayBuffer; width: number; height: number; quads: Point[][] };
 
 let ocr: Awaited<ReturnType<typeof PaddleOCR.create>> | null = null;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -36,6 +37,11 @@ async function handle(msg: Request): Promise<unknown> {
   if (msg.type === 'crop') {
     await loadCv();
     const crops = cropCards(cv, new Uint8ClampedArray(msg.data), msg.width, msg.height);
+    return { crops, transfer: crops.map((c) => c.data) };
+  }
+  if (msg.type === 'warp') {
+    await loadCv();
+    const crops = warpQuads(cv, new Uint8ClampedArray(msg.data), msg.width, msg.height, msg.quads);
     return { crops, transfer: crops.map((c) => c.data) };
   }
   // 直接傳 cv.Mat：Worker 裡沒有 DOM canvas 可用

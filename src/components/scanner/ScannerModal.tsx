@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Camera, Images, RotateCw, Trash2, UserPlus, AlertTriangle, Sparkles } from 'lucide-react';
-import { detectAndCropCards, CardImage } from '../../services/cv/cardDetector';
+import { detectPhoto, cropByQuads, CardImage, DetectedCard } from '../../services/cv/cardDetector';
+import type { Point } from '../../services/cv/cropCards';
+import { CropEditor } from './CropEditor';
 import { CardImageLightbox } from '../common/CardImageLightbox';
 import { recognizeBusinessCardsFromImage, getOcrSettings, saveOcrSettings, isMissingApiKey, ENGINE_LABELS, OcrSettings } from '../../services/ocr/ocrEngine';
 import { onModelProgress, preloadPaddle, ModelProgress } from '../../services/ocr/paddleOcr';
@@ -46,9 +48,11 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
   const cameraRef = useRef<HTMLInputElement>(null);
   // 辨識佇列：辨識進行中也能繼續拍下一張
   const queue = useRef<File[]>([]);
-  // 自動裁切過的照片：imageId → 裁切圖與原圖，可以切換
-  const imageChoices = useRef(new Map<string, { cropped: CardImage; original: CardImage }>());
-  const [showingOriginal, setShowingOriginal] = useState<Set<string>>(new Set());
+  // 每張照片的原圖與名片框，可以回頭手動調整；cardId → 照片
+  const photos = useRef(new Map<string, { original: CardImage; quads: Point[][]; auto: boolean }>());
+  const cardPhoto = useRef(new Map<string, string>());
+  const [editing, setEditing] = useState<string | null>(null);
+  const [redoing, setRedoing] = useState<string | null>(null);
   const running = useRef(false);
 
   useEffect(() => {
@@ -76,25 +80,10 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
       createdAt: new Date().toISOString(),
     });
 
-  /** 自動裁切不理想時換回原圖（或再換回裁切） */
-  const toggleOriginal = async (imageId: string) => {
-    const choice = imageChoices.current.get(imageId);
-    if (!choice) return;
-    const toOriginal = !showingOriginal.has(imageId);
-    const img = toOriginal ? choice.original : choice.cropped;
-    await putImage(imageId, img);
-    setCards((prev) => prev.map((c) => (c.frontImageId === imageId ? { ...c, thumbnailDataUrl: img.thumbnailDataUrl } : c)));
-    setShowingOriginal((prev) => {
-      const next = new Set(prev);
-      if (toOriginal) next.add(imageId);
-      else next.delete(imageId);
-      return next;
-    });
-  };
-
-  const recognizeFile = async (file: File): Promise<ContactCard[]> => {
+  /** 辨識每張裁好的名片並建成待存的名片 */
+  const buildCards = async (photoKey: string, items: DetectedCard[]): Promise<ContactCard[]> => {
     const result: ContactCard[] = [];
-    for (const item of await detectAndCropCards(file)) {
+    for (const item of items) {
       const partials = await recognizeBusinessCardsFromImage(
         item.blob,
         { width: item.width, height: item.height },
@@ -102,11 +91,12 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
       );
       const imageId = crypto.randomUUID();
       await putImage(imageId, item);
-      if (item.original) imageChoices.current.set(imageId, { cropped: item, original: item.original });
       for (const p of partials) {
         const now = new Date().toISOString();
+        const id = crypto.randomUUID();
+        cardPhoto.current.set(id, photoKey);
         result.push({
-          id: crypto.randomUUID(),
+          id,
           createdAt: now,
           updatedAt: now,
           name: p.name || UNNAMED,
@@ -131,6 +121,42 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
       }
     }
     return result;
+  };
+
+  const recognizeFile = async (file: File): Promise<ContactCard[]> => {
+    const photo = await detectPhoto(file);
+    const key = crypto.randomUUID();
+    photos.current.set(key, { original: photo.original, quads: photo.quads, auto: photo.quads.length > 0 });
+    return buildCards(key, photo.cards);
+  };
+
+  /** 手動調整後：這張照片的名片全部重新裁切、重新辨識；quads 為空表示用整張照片 */
+  const applyManualCrop = async (photoKey: string, quads: Point[][]) => {
+    const photo = photos.current.get(photoKey);
+    if (!photo) return;
+    setEditing(null);
+    setRedoing(photoKey);
+    try {
+      const items: DetectedCard[] = quads.length
+        ? await cropByQuads(photo.original, quads)
+        : [{ id: crypto.randomUUID(), ...photo.original }];
+      photo.quads = quads;
+      photo.auto = false;
+      const fresh = await buildCards(photoKey, items);
+      setCards((prev) => {
+        const old = prev.filter((c) => cardPhoto.current.get(c.id) === photoKey);
+        // 換掉的名片照片還沒存，直接清掉
+        old.forEach((c) => c.frontImageId && db.cardImages.delete(c.frontImageId).catch(() => {}));
+        const at = prev.findIndex((c) => cardPhoto.current.get(c.id) === photoKey);
+        const rest = prev.filter((c) => cardPhoto.current.get(c.id) !== photoKey);
+        const pos = at < 0 ? rest.length : prev.slice(0, at).filter((c) => cardPhoto.current.get(c.id) !== photoKey).length;
+        return [...rest.slice(0, pos), ...fresh, ...rest.slice(pos)];
+      });
+    } catch (err) {
+      setErrors((prev) => [...prev, err instanceof Error ? err.message : String(err)]);
+    } finally {
+      setRedoing(null);
+    }
   };
 
   const enqueue = async (files: File[]) => {
@@ -190,8 +216,8 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
       const saved = await onSave(cleaned, separateIds);
       setCards([]);
       setSeparateIds(new Set());
-      imageChoices.current.clear();
-      setShowingOriginal(new Set());
+      photos.current.clear();
+      cardPhoto.current.clear();
       setErrors([]);
       onClose();
       if (thenAddToPhone) onAddToPhone(saved);
@@ -339,18 +365,31 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
                     >
                       <img src={card.thumbnailDataUrl} alt="" className="w-full h-full object-contain" />
                     </button>
-                    {card.frontImageId && imageChoices.current.has(card.frontImageId) && (
-                      <div className="flex items-center justify-between text-xs text-slate-500 px-1">
-                        <span>{showingOriginal.has(card.frontImageId) ? '目前是原圖' : '已自動裁切'}</span>
-                        <button
-                          type="button"
-                          onClick={() => toggleOriginal(card.frontImageId!)}
-                          className="min-h-[32px] px-2 font-bold text-blue-700"
-                        >
-                          {showingOriginal.has(card.frontImageId) ? '改回裁切' : '裁錯了，用原圖'}
-                        </button>
-                      </div>
-                    )}
+                    {(() => {
+                      const key = cardPhoto.current.get(card.id);
+                      const photo = key ? photos.current.get(key) : undefined;
+                      if (!key || !photo) return null;
+                      const siblings = cards.filter((c) => cardPhoto.current.get(c.id) === key).length;
+                      return (
+                        <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+                          <span>
+                            {redoing === key
+                              ? '重新裁切辨識中…'
+                              : photo.quads.length === 0
+                                ? '沒找到名片邊緣，用整張照片'
+                                : `${photo.auto ? '已自動裁切' : '已手動裁切'}${siblings > 1 ? `（同一張照片 ${siblings} 張）` : ''}`}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={redoing !== null || isWorking}
+                            onClick={() => setEditing(key)}
+                            className="min-h-[32px] px-2 font-bold text-blue-700 disabled:opacity-40"
+                          >
+                            {photo.quads.length === 0 ? '手動框選' : '調整裁切'}
+                          </button>
+                        </div>
+                      );
+                    })()}
                   </div>
                   <button
                     type="button"
@@ -409,7 +448,7 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
           <div className="px-5 pt-3 pb-safe border-t border-slate-100 space-y-2">
             <button
               type="button"
-              disabled={isWorking || isSaving}
+              disabled={isWorking || isSaving || redoing !== null}
               onClick={() => save(true)}
               className="w-full min-h-[52px] rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-base flex items-center justify-center gap-2 disabled:opacity-40"
             >
@@ -417,7 +456,7 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
             </button>
             <button
               type="button"
-              disabled={isWorking || isSaving}
+              disabled={isWorking || isSaving || redoing !== null}
               onClick={() => save(false)}
               className="w-full min-h-[44px] rounded-2xl text-slate-600 font-bold text-sm disabled:opacity-40"
             >
@@ -426,6 +465,18 @@ export const ScannerModal: React.FC<ScannerModalProps> = ({
           </div>
         )}
       </div>
+
+      {editing && photos.current.get(editing) && (
+        <CropEditor
+          image={photos.current.get(editing)!.original.blob}
+          width={photos.current.get(editing)!.original.width}
+          height={photos.current.get(editing)!.original.height}
+          initialQuads={photos.current.get(editing)!.quads}
+          onCancel={() => setEditing(null)}
+          onUseOriginal={() => applyManualCrop(editing, [])}
+          onConfirm={(quads) => applyManualCrop(editing, quads)}
+        />
+      )}
 
       <CardImageLightbox
         isOpen={Boolean(zoomTarget)}

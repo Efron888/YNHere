@@ -1,4 +1,5 @@
-import { cropCardsInWorker } from '../ocr/paddleOcr';
+import { cropCardsInWorker, warpInWorker, CroppedImage } from '../ocr/paddleOcr';
+import type { Point } from './cropCards';
 
 export interface CardImage {
   blob: Blob;
@@ -11,6 +12,15 @@ export interface DetectedCard extends CardImage {
   id: string;
   /** 自動裁切過時保留原圖，讓使用者可以換回來 */
   original?: CardImage;
+  /** 這張名片在原圖中的四角 */
+  quad?: Point[];
+}
+
+/** 一張照片的裁切結果：原圖、每張名片的四角與裁切圖 */
+export interface PhotoCrops {
+  original: CardImage;
+  quads: Point[][];
+  cards: DetectedCard[];
 }
 
 /**
@@ -134,31 +144,55 @@ async function canvasToCardImage(canvas: HTMLCanvasElement): Promise<CardImage> 
   };
 }
 
+async function cropToCardImage(c: CroppedImage): Promise<CardImage | null> {
+  const out = document.createElement('canvas');
+  out.width = c.width;
+  out.height = c.height;
+  const octx = out.getContext('2d');
+  if (!octx) return null;
+  octx.putImageData(new ImageData(new Uint8ClampedArray(c.data), c.width, c.height), 0, 0);
+  return canvasToCardImage(out);
+}
+
 /**
  * 名片偵測與裁切：找出照片中每張名片的四個角、拉正後各自成一張圖
- * 找不到名片邊緣（或照片本來就裁好了）就用原圖
+ * 找不到名片邊緣（或照片本來就裁好了）就用原圖，quads 為空
  */
-export async function detectAndCropCards(imageSource: Blob | File | string): Promise<DetectedCard[]> {
+export async function detectPhoto(imageSource: Blob | File | string): Promise<PhotoCrops> {
   const { canvas, ctx } = await loadImageAndDownsample(imageSource, 1920);
   const original = await canvasToCardImage(canvas);
-
-  let crops: Awaited<ReturnType<typeof cropCardsInWorker>> = [];
+  let crops: CroppedImage[] = [];
   try {
     crops = await cropCardsInWorker(ctx.getImageData(0, 0, canvas.width, canvas.height));
   } catch {
     crops = [];
   }
-  if (crops.length === 0) return [{ id: crypto.randomUUID(), ...original }];
-
-  const result: DetectedCard[] = [];
+  const cards: DetectedCard[] = [];
   for (const c of crops) {
-    const out = document.createElement('canvas');
-    out.width = c.width;
-    out.height = c.height;
-    const octx = out.getContext('2d');
-    if (!octx) continue;
-    octx.putImageData(new ImageData(new Uint8ClampedArray(c.data), c.width, c.height), 0, 0);
-    result.push({ id: crypto.randomUUID(), ...(await canvasToCardImage(out)), original });
+    const img = await cropToCardImage(c);
+    if (img) cards.push({ id: crypto.randomUUID(), ...img, original, quad: c.quad });
   }
-  return result.length ? result : [{ id: crypto.randomUUID(), ...original }];
+  if (cards.length === 0) return { original, quads: [], cards: [{ id: crypto.randomUUID(), ...original }] };
+  return { original, quads: cards.map((c) => c.quad!), cards };
+}
+
+/** 相容舊呼叫：只要裁切後的圖 */
+export async function detectAndCropCards(imageSource: Blob | File | string): Promise<DetectedCard[]> {
+  return (await detectPhoto(imageSource)).cards;
+}
+
+/** 依手動拉好的四角，從原圖裁出每張名片 */
+export async function cropByQuads(original: CardImage, quads: Point[][]): Promise<DetectedCard[]> {
+  const { canvas, ctx } = await loadImageAndDownsample(original.blob, Math.max(original.width, original.height) || 1920);
+  // 解碼後尺寸可能與記錄不同，座標跟著換算
+  const sx = original.width ? canvas.width / original.width : 1;
+  const sy = original.height ? canvas.height / original.height : 1;
+  const scaled = quads.map((q) => q.map(([x, y]) => [x * sx, y * sy] as Point));
+  const crops = await warpInWorker(ctx.getImageData(0, 0, canvas.width, canvas.height), scaled);
+  const result: DetectedCard[] = [];
+  for (const [i, c] of crops.entries()) {
+    const img = await cropToCardImage(c);
+    if (img) result.push({ id: crypto.randomUUID(), ...img, original, quad: quads[i] });
+  }
+  return result;
 }

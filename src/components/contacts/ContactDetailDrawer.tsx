@@ -21,7 +21,9 @@ import {
 import { ContactCard, RibbonTask, TimelineNote } from '../../types/contact';
 import { CardImageLightbox } from '../common/CardImageLightbox';
 import { exportRibbonToIcs } from '../../services/exchange/calendarIcs';
-import { detectAndCropCards, CardImage } from '../../services/cv/cardDetector';
+import { detectAndCropCards, detectPhoto, cropByQuads, CardImage } from '../../services/cv/cardDetector';
+import type { Point } from '../../services/cv/cropCards';
+import { CropEditor } from '../scanner/CropEditor';
 import {
   recognizeBusinessCard,
   getOcrSettings,
@@ -57,11 +59,16 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
   const [cropMessage, setCropMessage] = useState('');
   // 裁切前的原圖：關掉這頁之前都可以改回來
   const [beforeCrop, setBeforeCrop] = useState<CardImage | null>(null);
+  // 裁切用的原圖與目前的框；editorOpen 時顯示手動調整畫面
+  const [cropSource, setCropSource] = useState<{ original: CardImage; quad: Point[] | null } | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
   const reUploadInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setForm({ ...contact });
     setBeforeCrop(null);
+    setCropSource(null);
+    setEditorOpen(false);
     setCropMessage('');
   }, [contact]);
 
@@ -116,27 +123,48 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
     onSave(updated);
   };
 
-  /** 把舊照片裁成名片大小並拉正 */
+  /** 把舊照片裁成名片大小並拉正；找不到邊緣就直接開手動框選 */
   const handleCropExisting = async () => {
     setCropMessage('');
     setIsCropping(true);
     try {
       const current = await loadCurrentImage();
       if (!current) return;
-      const found = (await detectAndCropCards(current.blob)).filter((d) => d.original);
+      const photo = await detectPhoto(current.blob);
+      const found = photo.cards.filter((d) => d.quad);
       if (found.length === 0) {
-        setCropMessage('找不到名片邊緣（可能已經裁好了），照片沒有變更。');
+        setCropSource({ original: photo.original, quad: null });
+        setCropMessage('沒自動找到名片邊緣，請拖動四個角框出名片。');
+        setEditorOpen(true);
         return;
       }
       // 照片裡有好幾張名片時，取最大的那張
       const best = found.reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a));
       await applyImage(best);
-      setBeforeCrop(current.width && current.thumbnailDataUrl ? current : best.original!);
+      setCropSource({ original: photo.original, quad: best.quad ?? null });
+      setBeforeCrop(current.width && current.thumbnailDataUrl ? current : photo.original);
       setCropMessage(
-        found.length > 1
-          ? `照片裡有 ${found.length} 張名片，留下最大的那張。不對的話按「改回原圖」。`
-          : '已裁好。不滿意可以按「改回原圖」，關掉這頁後就不能改回。'
+        (found.length > 1 ? `照片裡有 ${found.length} 張名片，留下最大的那張。` : '已裁好。') +
+          '框得不準按「調整裁切」，不滿意按「改回原圖」，關掉這頁後就不能改回。'
       );
+    } catch (err) {
+      setCropMessage(`裁切失敗：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsCropping(false);
+    }
+  };
+
+  const handleManualCrop = async (quads: Point[][]) => {
+    if (!cropSource || quads.length === 0) return;
+    setEditorOpen(false);
+    setIsCropping(true);
+    try {
+      const [card] = await cropByQuads(cropSource.original, quads.slice(0, 1));
+      if (!card) return;
+      if (!beforeCrop) setBeforeCrop(cropSource.original);
+      await applyImage(card);
+      setCropSource({ ...cropSource, quad: quads[0] });
+      setCropMessage('已照你框的範圍裁好。不滿意按「改回原圖」，關掉這頁後就不能改回。');
     } catch (err) {
       setCropMessage(`裁切失敗：${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -148,6 +176,7 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
     if (!beforeCrop) return;
     await applyImage(beforeCrop);
     setBeforeCrop(null);
+    setCropSource(null);
     setCropMessage('已改回原圖。');
   };
 
@@ -400,11 +429,20 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
                   <button
                     type="button"
                     disabled={isReRecognizing || isCropping}
-                    onClick={beforeCrop ? handleUndoCrop : handleCropExisting}
+                    onClick={beforeCrop ? () => setEditorOpen(true) : handleCropExisting}
                     className="px-3 py-1.5 rounded-xl bg-white border border-blue-300 hover:bg-blue-50 text-blue-800 text-xs font-semibold flex items-center space-x-1 disabled:opacity-50"
                   >
                     {isCropping ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : <Crop className="w-3.5 h-3.5" />}
-                    <span>{isCropping ? '裁切中...' : beforeCrop ? '改回原圖' : '裁切照片'}</span>
+                    <span>{isCropping ? '裁切中...' : beforeCrop ? '調整裁切' : '裁切照片'}</span>
+                  </button>
+                )}
+                {beforeCrop && !isCropping && (
+                  <button
+                    type="button"
+                    onClick={handleUndoCrop}
+                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                  >
+                    改回原圖
                   </button>
                 )}
                 <button
@@ -864,6 +902,18 @@ export const ContactDetailDrawer: React.FC<ContactDetailDrawerProps> = ({
       </div>
 
       {/* 名片照片全螢幕放大檢視器 */}
+      {editorOpen && cropSource && (
+        <CropEditor
+          single
+          image={cropSource.original.blob}
+          width={cropSource.original.width}
+          height={cropSource.original.height}
+          initialQuads={cropSource.quad ? [cropSource.quad] : []}
+          onCancel={() => setEditorOpen(false)}
+          onConfirm={handleManualCrop}
+        />
+      )}
+
       <CardImageLightbox
         isOpen={isImageZoomOpen}
         onClose={() => setIsImageZoomOpen(false)}
