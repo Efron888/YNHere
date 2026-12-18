@@ -58,6 +58,14 @@ describe('自動裁切名片', () => {
     expect(crops[0].quad[0][0]).toBeLessThan(200);
   });
 
+  it('直拍、名片左右幾乎貼齊照片邊緣也要裁（實機回報）', () => {
+    // 640x960 直拍，名片左右兩邊離照片邊框不到 2%
+    const q = [14, 360, 610, 345, 634, 705, 10, 725];
+    const crops = cropCards(cv, scene(640, 960, [q]), 640, 960);
+    expect(crops).toHaveLength(1);
+    expect(crops[0].width / crops[0].height).toBeGreaterThan(1.5);
+  });
+
   it('已經裁好、整張都是名片的圖不再裁', () => {
     const crops = cropCards(cv, scene(1000, 580, [], 235), 1000, 580);
     expect(crops).toHaveLength(0);

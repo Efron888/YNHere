@@ -19,10 +19,19 @@ const MAX_RATIO = 2.4;
 // 名片至少占照片 4%（離太遠拍的也要能找到）
 const MIN_AREA = 0.04;
 
-/** 兩個以上角貼在照片邊緣：多半是照片邊框而非名片邊緣（例如已經裁好的圖） */
+/**
+ * 有一整條邊貼著照片邊框：多半是照片邊框而不是名片邊緣（例如已經裁好的圖）
+ * 只有一兩個角靠近邊框（名片拍得很滿）不算
+ */
 function touchesBorder(q: Point[], w: number, h: number): boolean {
-  const m = Math.max(w, h) * 0.02;
-  return q.filter(([x, y]) => x < m || y < m || x > w - m || y > h - m).length >= 2;
+  // 已裁好的圖，輪廓會緊貼邊框（幾個像素內）；名片拍得很滿時中間仍留有一點桌面
+  const m = Math.max(3, Math.max(w, h) * 0.006);
+  const sides = ([x, y]: Point) => [x < m, y < m, x > w - m, y > h - m];
+  return q.some((p, i) => {
+    const a = sides(p);
+    const b = sides(q[(i + 1) % 4]);
+    return a.some((v, k) => v && b[k]);
+  });
 }
 
 function polygonArea(p: Point[]): number {
