@@ -667,7 +667,7 @@ export function App() {
               )}
 
               {/* 名片列表 */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pb-28">
+              <div className={`grid grid-cols-1 lg:grid-cols-2 gap-3 ${isMultiSelectMode ? 'pb-48' : 'pb-28'}`}>
                 {filteredContacts.map((contact) => (
                   <ContactCardItem
                     key={contact.id}
@@ -725,61 +725,62 @@ export function App() {
         </main>
       </div>
 
-      {/* 批次多選浮動操作列 (已勾選 >= 1 張時浮現) */}
+      {/* 批次多選操作列：手機貼底蓋住導覽列（選取時用不到），電腦浮在下方 */}
       {isMultiSelectMode && (
-        <div className="fixed bottom-16 sm:bottom-6 left-1/2 -translate-x-1/2 z-40 w-[94vw] sm:w-auto max-w-xl bg-slate-900/95 backdrop-blur-md text-white px-4 py-3 rounded-2xl shadow-2xl flex flex-wrap items-center justify-center gap-2.5 border border-slate-700 text-xs">
-          <span className="font-bold text-blue-400">已選 {selectedIds.size} 張</span>
-          <div className="h-4 w-px bg-slate-700" />
-          <button onClick={handleSelectAll} className="hover:text-blue-300 font-semibold">
-            {selectedIds.size === filteredContacts.length ? '取消全選' : '全選'}
-          </button>
-          <div className="h-4 w-px bg-slate-700" />
-          {selectedIds.size >= 2 && (
-            <>
+        <div className="fixed z-50 bottom-0 left-0 right-0 sm:bottom-6 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[560px] bg-slate-900/95 backdrop-blur-md text-white px-3 pt-2.5 pb-safe sm:pb-3 sm:rounded-2xl rounded-t-2xl shadow-2xl border border-slate-700">
+          <div className="flex items-center justify-between gap-2 px-1">
+            <span className="font-bold text-blue-300 text-sm">已選 {selectedIds.size} 張</span>
+            <div className="flex items-center gap-1">
+              <button onClick={handleSelectAll} className="min-h-[40px] px-3 rounded-lg text-sm font-semibold hover:bg-white/10">
+                {selectedIds.size === filteredContacts.length ? '取消全選' : '全選'}
+              </button>
+              <button
+                onClick={() => {
+                  setIsMultiSelectMode(false);
+                  setSelectedIds(new Set());
+                }}
+                className="min-h-[40px] px-4 rounded-lg bg-slate-700 hover:bg-slate-600 text-sm font-bold"
+              >
+                完成
+              </button>
+            </div>
+          </div>
+          <div className={`grid gap-1.5 mt-2 mb-1 ${selectedIds.size >= 2 ? 'grid-cols-4' : 'grid-cols-3'}`}>
+            {selectedIds.size >= 2 && (
               <button
                 onClick={handleMergeSelected}
-                className="flex items-center space-x-1 px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 hover:bg-amber-400 font-bold"
+                className="flex flex-col items-center justify-center gap-1 min-h-[56px] rounded-xl bg-amber-500 text-slate-950 hover:bg-amber-400 text-xs font-bold"
                 title="智慧合併所選名片"
               >
-                <GitMerge className="w-3.5 h-3.5" />
+                <GitMerge className="w-5 h-5" />
                 <span>合併為 1 張</span>
               </button>
-              <div className="h-4 w-px bg-slate-700" />
-            </>
-          )}
-          <button
-            onClick={() => setPhoneSheetContacts(selectedContacts)}
-            disabled={selectedIds.size === 0}
-            className="flex items-center space-x-1 px-3 min-h-[36px] rounded-lg bg-blue-600 hover:bg-blue-500 font-bold disabled:opacity-50"
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            <span>加入聯絡人</span>
-          </button>
-          <button
-            onClick={() => setIsExchangeOpen(true)}
-            disabled={selectedIds.size === 0}
-            className="flex items-center space-x-1 hover:text-blue-300 font-semibold disabled:opacity-50"
-          >
-            <Share2 className="w-3.5 h-3.5" />
-            <span>分享/導出</span>
-          </button>
-          <button
-            onClick={handleBatchDelete}
-            disabled={selectedIds.size === 0}
-            className="flex items-center space-x-1 text-red-400 hover:text-red-300 font-semibold disabled:opacity-50"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span>刪除</span>
-          </button>
-          <button
-            onClick={() => {
-              setIsMultiSelectMode(false);
-              setSelectedIds(new Set());
-            }}
-            className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold"
-          >
-            完成
-          </button>
+            )}
+            <button
+              onClick={() => setPhoneSheetContacts(selectedContacts)}
+              disabled={selectedIds.size === 0}
+              className="flex flex-col items-center justify-center gap-1 min-h-[56px] rounded-xl bg-blue-600 hover:bg-blue-500 text-xs font-bold disabled:opacity-40"
+            >
+              <UserPlus className="w-5 h-5" />
+              <span>加入聯絡人</span>
+            </button>
+            <button
+              onClick={() => setIsExchangeOpen(true)}
+              disabled={selectedIds.size === 0}
+              className="flex flex-col items-center justify-center gap-1 min-h-[56px] rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold disabled:opacity-40"
+            >
+              <Share2 className="w-5 h-5" />
+              <span>分享/匯出</span>
+            </button>
+            <button
+              onClick={handleBatchDelete}
+              disabled={selectedIds.size === 0}
+              className="flex flex-col items-center justify-center gap-1 min-h-[56px] rounded-xl bg-white/10 hover:bg-red-500/20 text-red-300 text-xs font-bold disabled:opacity-40"
+            >
+              <Trash2 className="w-5 h-5" />
+              <span>刪除</span>
+            </button>
+          </div>
         </div>
       )}
 

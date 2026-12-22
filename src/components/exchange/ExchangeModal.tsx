@@ -333,7 +333,7 @@ export const ExchangeModal: React.FC<ExchangeModalProps> = ({
     onClose();
   };
 
-  // 5. 產生 URL Hash 加密分享連結
+  // 5. 產生 URL Hash 分享連結（壓縮，未加密）
   const handleGenerateShareLink = () => {
     setShareError('');
     try {
@@ -684,10 +684,10 @@ export const ExchangeModal: React.FC<ExchangeModalProps> = ({
               <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
                 <div className="flex items-center space-x-2 text-xs font-bold text-slate-900">
                   <Share2 className="w-4 h-4 text-blue-600" />
-                  <span>零後端加密連結分享 (免伺服器儲存)</span>
+                  <span>名片分享連結（不經過伺服器）</span>
                 </div>
                 <p className="text-xs text-slate-500">
-                  將上方所選的 <strong>{targets.length}</strong> 張名片壓縮編碼於網址後方，直接傳給同事，對方點開即可預覽並一鍵收錄！（上限最多 10 張）
+                  把上方選的 <strong>{targets.length}</strong> 張名片放進網址，傳給對方，點開就能預覽並收進名片夾。一次最多 10 張，不含名片照片。<br /><strong className="text-amber-700">資料沒有加密：連結被轉傳，拿到的人都看得到，請只傳給要給的人。</strong>
                 </p>
 
                 {shareError && <div className="p-2 bg-red-50 text-red-700 text-xs rounded-lg">{shareError}</div>}
@@ -699,7 +699,7 @@ export const ExchangeModal: React.FC<ExchangeModalProps> = ({
                 >
                   {shareLinkCopied ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
                   <span>
-                    {shareLinkCopied ? '已複製加密連結至剪貼簿！' : `複製所選 ${targets.length} 張名片分享連結`}
+                    {shareLinkCopied ? '已複製連結，貼給對方就可以' : `複製所選 ${targets.length} 張名片分享連結`}
                   </span>
                 </button>
               </div>

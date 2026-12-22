@@ -106,7 +106,7 @@ export const HelpSheet: React.FC<HelpSheetProps> = ({ onClose, onOpenBackup }) =
       title: '隱私',
       tips: [
         { title: '哪些資料會傳出去', body: '本機辨識不會。改用 Claude 或 Google 辨識，會把名片照片傳給該公司；打開人脈地圖，會把地址的路段傳給地圖服務；使用 Google 同步，會把選取的聯絡人傳到你的 Google 帳號。' },
-        { title: '分享連結要小心', body: '名片資料就在連結裡，拿到連結的人都看得到。一次最多 10 張。' },
+        { title: '名片分享連結要小心', body: '指「分享/匯出」裡複製的名片連結：選到的名片資料直接放在網址裡（沒有加密），連結被轉傳，拿到的人都看得到，傳之前確認對象。一次最多 10 張。最下面「分享這個工具給朋友」只傳這個網站的網址，不會帶出你的名片。' },
       ],
     },
   ];
@@ -149,6 +149,7 @@ export const HelpSheet: React.FC<HelpSheetProps> = ({ onClose, onOpenBackup }) =
             {copied ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4" />}
             {copied ? '已複製，貼給朋友就可以' : '分享這個工具給朋友'}
           </button>
+          <p className="text-[11px] text-slate-400 text-center mt-1.5">只傳網站網址，不含你的任何名片</p>
         </div>
       </div>
     </div>

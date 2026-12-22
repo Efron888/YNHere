@@ -32,7 +32,7 @@ function fromBase64Url(base64url: string): Uint8Array {
  */
 export function encodeContactsToUrlHash(contacts: ContactCard[]): string {
   if (contacts.length > 10) {
-    throw new Error('零後端加密連結僅支援最多 10 張名片分享，超過 10 張請使用 .vcf 或 .ynpack 檔案分享！');
+    throw new Error('名片分享連結一次最多 10 張，超過請改用檔案分享（.vcf 或 .ynpack）。');
   }
 
   const dtos: SharedContactDto[] = contacts.map((c) => {

@@ -235,7 +235,7 @@ describe('商務追蹤行事曆連動 (calendarIcs)', () => {
   });
 });
 
-describe('零後端 URL Hash 加密分享 (urlShareCodec)', () => {
+describe('零後端 URL Hash 分享 (urlShareCodec)', () => {
   it('應能將名片核心純文字資料壓縮編碼為 URL Hash，並解碼還原', () => {
     const contact = createDummyContact({});
     const hash = encodeContactsToUrlHash([contact]);
@@ -249,7 +249,7 @@ describe('零後端 URL Hash 加密分享 (urlShareCodec)', () => {
 
   it('若傳入超過 10 張名片應拋出容量上限保護錯誤', () => {
     const manyContacts = Array.from({ length: 11 }, (_, i) => createDummyContact({ name: `聯絡人${i}` }));
-    expect(() => encodeContactsToUrlHash(manyContacts)).toThrowError(/超過 10 張/);
+    expect(() => encodeContactsToUrlHash(manyContacts)).toThrowError(/最多 10 張/);
   });
 });
 
